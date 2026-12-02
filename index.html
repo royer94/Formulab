@@ -1026,17 +1026,15 @@ select.input{cursor:pointer;appearance:none;
     <table class="input" style="width:100%;border-collapse:collapse">
       <thead>
         <tr style="text-align:left;font-size:11px;color:var(--muted);border-bottom:1px solid var(--border)">
-          <th style="padding:10px 8px">Fecha</th>
-          <th style="padding:10px 8px">Código de Lote</th>
-          <th style="padding:10px 8px">Producto / Fórmula</th>
-          <th style="padding:10px 8px">Presentación</th>
-          <th style="padding:10px 8px;text-align:right">Masa Lote</th>
-          <th style="padding:10px 8px;text-align:right">Unidades</th>
-          <th style="padding:10px 8px;text-align:right">Costo Total</th>
-          <th style="padding:10px 8px;text-align:right">Costo / Unid.</th>
-          <th style="padding:10px 8px">Responsables</th>
-          <th style="padding:10px 8px;text-align:center">Estado Stock & ERP</th>
-          <th style="padding:10px 8px;text-align:center">Acciones</th>
+          <th style="padding:10px 12px">Fecha</th>
+          <th style="padding:10px 12px">Código de Lote</th>
+          <th style="padding:10px 12px">Producto / Presentación</th>
+          <th style="padding:10px 12px;text-align:right">Masa Lote</th>
+          <th style="padding:10px 12px;text-align:center">Unidades</th>
+          <th style="padding:10px 12px;text-align:right">Costo Total / Unit.</th>
+          <th style="padding:10px 12px">Responsables</th>
+          <th style="padding:10px 12px;text-align:center">Estado Stock & ERP</th>
+          <th style="padding:10px 12px;text-align:right">Acciones</th>
         </tr>
       </thead>
       <tbody id="prod-tbody"></tbody>
@@ -1048,24 +1046,15 @@ select.input{cursor:pointer;appearance:none;
 <div id="view-settings" class="view">
   <div class="page-header"><h1>Ajustes</h1></div>
   <div class="settings-box">
-    <h2>API Key de Groq</h2>
+    <h2>Asistente de IA & Respaldo de Datos</h2>
     <div class="settings-info">
-      1. Cuenta gratis en <a href="https://console.groq.com" target="_blank">console.groq.com</a><br>
-      2. <strong>API Keys → Create API Key</strong><br>
-      3. Pega la key abajo. Se guarda solo en tu navegador.
+      El motor de IA (buscador INCI, simulador, experto cosmético y extractor Word/Excel) está conectado de forma segura mediante el servidor de Vercel.
     </div>
     <div>
-      <label class="fl">Tu API Key</label>
-      <div class="apikey-input-row">
-        <input class="input" type="password" id="settings-key-input" placeholder="gsk_…">
-        <button class="btn btn-primary" onclick="saveApiKey()">Guardar</button>
-        <button class="btn btn-ghost" onclick="clearApiKey()">Borrar</button>
-      </div>
       <div id="key-status-badge"></div>
-    </div>
-    <div class="settings-info" style="border-top:1px solid var(--border);padding-top:12px">
-      <strong style="color:var(--text)">Modelo:</strong> openai/gpt-oss-120b<br>
-      <strong style="color:var(--text)">Límite free:</strong> ~14,400 req/día · 6,000 tokens/min
+      <div class="settings-info" style="margin-top:8px">
+        <strong style="color:var(--text)">Modelo activo:</strong> openai/gpt-oss-120b (Groq vía <code style="font-family:var(--fm)">/api/groq</code>)
+      </div>
     </div>
     <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-ghost" onclick="exportAll()">↓ Exportar todo (JSON)</button>
@@ -1978,6 +1967,10 @@ let formulas       = load("cosmolab_v4") || [];
 let categories     = load("cosmolab_cats") || [];
 let priceDB        = load("cosmolab_precios") || {};
 let productionLogs = load("cosmolab_produccion") || [];
+let deletedMeta    = load("cosmolab_deleted") || { formulas: {}, insumos: {}, produccion: {} };
+if(!deletedMeta.formulas) deletedMeta.formulas = {};
+if(!deletedMeta.insumos) deletedMeta.insumos = {};
+if(!deletedMeta.produccion) deletedMeta.produccion = {};
 let editingId      = null;
 let activeFormula  = null;
 let lastInciData   = null;
@@ -1993,18 +1986,24 @@ const CAT_EMOJIS = [
 ];
 
 function load(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch{ return null; } }
+function persistDeletedMeta(){
+  localStorage.setItem("cosmolab_deleted", JSON.stringify(deletedMeta));
+}
 function persist(){
   localStorage.setItem("cosmolab_v4", JSON.stringify(formulas));
   localStorage.setItem("cosmolab_cats", JSON.stringify(categories));
+  persistDeletedMeta();
   updateStats(); renderSidebarCats(); refreshAutocompleteLists();
   if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
 }
 function persistPriceDB(){
   localStorage.setItem("cosmolab_precios", JSON.stringify(priceDB));
+  persistDeletedMeta();
   if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
 }
 function persistProductionLogs(){
   localStorage.setItem("cosmolab_produccion", JSON.stringify(productionLogs));
+  persistDeletedMeta();
   if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
 }
 // Clave normalizada para buscar coincidencias por nombre o INCI (insensible a tildes, mayúsculas y espacios)
@@ -2278,7 +2277,7 @@ function buildIngredientsIndex(){
       ['envase', 'tapa', 'etiqueta', 'caja'].forEach(comp => {
         const compName = (pres[comp] || "").trim();
         if(!compName) return;
-        const kComp = priceKey(compName);
+        const kComp = resolveCanonicalInsumoKey(compName, "", idx) || priceKey(compName);
         if(!kComp) return;
         if(!idx[kComp]){
           idx[kComp] = {
@@ -2568,7 +2567,7 @@ function recalculateFormulaCosts(f){
   }
 }
 
-// ── Propagación Automática de Precios hacia Fórmulas ──
+// ── Propagación Automática de Precios hacia Fórmulas (incluyendo Kits / Sub-fórmulas) ──
 function propagateIngredientPriceToFormulas(rawKey, newPrice, newUnit, newDensity, optInci, optNombre){
   const kTarget = priceKey(rawKey);
   const nTarget = optNombre ? priceKey(optNombre) : "";
@@ -2590,46 +2589,62 @@ function propagateIngredientPriceToFormulas(rawKey, newPrice, newUnit, newDensit
     ? parseFloat(newPrice)
     : null;
 
+  const isRowMatch = (i) => {
+    const kNom = priceKey(i.nombre);
+    const kInci = priceKey(i.inci);
+    let ok = matchKeys.has(kNom) || (kInci && matchKeys.has(kInci));
+    if(!ok && kNom && priceDB[kNom]){
+      const p = priceDB[kNom];
+      if(p.canonicalKey && matchKeys.has(priceKey(p.canonicalKey))) ok = true;
+      if(p.nombre && matchKeys.has(priceKey(p.nombre))) ok = true;
+    }
+    if(!ok && kInci && priceDB[kInci]){
+      const p = priceDB[kInci];
+      if(p.canonicalKey && matchKeys.has(priceKey(p.canonicalKey))) ok = true;
+    }
+    return ok;
+  };
+
+  const applyRowUpdate = (i, countRow) => {
+    const oldPrecio = (i.precio !== null && i.precio !== undefined && i.precio !== "") ? parseFloat(i.precio) : null;
+    const oldUnit = i.unidadCosto || "g";
+    const oldDens = (i.densidadMP !== undefined && i.densidadMP !== null && i.densidadMP !== "") ? parseFloat(i.densidadMP) : null;
+    const targetDens = (newDensity !== undefined && newDensity !== null && newDensity !== "" && !isNaN(parseFloat(newDensity))) ? parseFloat(newDensity) : null;
+
+    let needsChange = false;
+    if(numPrice !== null && oldPrecio !== numPrice) needsChange = true;
+    if(newUnit && oldUnit !== newUnit) needsChange = true;
+    if(targetDens !== null && oldDens !== targetDens) needsChange = true;
+
+    if(needsChange){
+      if(numPrice !== null) i.precio = String(numPrice);
+      if(newUnit) i.unidadCosto = newUnit;
+      if(targetDens !== null) i.densidadMP = targetDens;
+      return true;
+    }
+    return false;
+  };
+
   let formulasUpdated = 0;
   let rowsUpdated = 0;
 
   formulas.forEach(f => {
     let modified = false;
     (f.ingredientes || []).forEach(i => {
-      const kNom = priceKey(i.nombre);
-      const kInci = priceKey(i.inci);
-
-      let isMatch = matchKeys.has(kNom) || (kInci && matchKeys.has(kInci));
-      if(!isMatch && kNom && priceDB[kNom]){
-        const p = priceDB[kNom];
-        if(p.canonicalKey && matchKeys.has(priceKey(p.canonicalKey))) isMatch = true;
-        if(p.nombre && matchKeys.has(priceKey(p.nombre))) isMatch = true;
-      }
-      if(!isMatch && kInci && priceDB[kInci]){
-        const p = priceDB[kInci];
-        if(p.canonicalKey && matchKeys.has(priceKey(p.canonicalKey))) isMatch = true;
-      }
-
-      if(isMatch){
-        const oldPrecio = (i.precio !== null && i.precio !== undefined && i.precio !== "") ? parseFloat(i.precio) : null;
-        const oldUnit = i.unidadCosto || "g";
-        const oldDens = (i.densidadMP !== undefined && i.densidadMP !== null && i.densidadMP !== "") ? parseFloat(i.densidadMP) : null;
-        const targetDens = (newDensity !== undefined && newDensity !== null && newDensity !== "" && !isNaN(parseFloat(newDensity))) ? parseFloat(newDensity) : null;
-
-        let needsChange = false;
-        if(numPrice !== null && oldPrecio !== numPrice) needsChange = true;
-        if(newUnit && oldUnit !== newUnit) needsChange = true;
-        if(targetDens !== null && oldDens !== targetDens) needsChange = true;
-
-        if(needsChange){
-          if(numPrice !== null) i.precio = String(numPrice);
-          if(newUnit) i.unidadCosto = newUnit;
-          if(targetDens !== null) i.densidadMP = targetDens;
-          modified = true;
-          rowsUpdated++;
-        }
+      if(isRowMatch(i) && applyRowUpdate(i)){
+        modified = true;
+        rowsUpdated++;
       }
     });
+    if(Array.isArray(f.subFormulas)){
+      f.subFormulas.forEach(sub => {
+        (sub.ingredientes || []).forEach(i => {
+          if(isRowMatch(i) && applyRowUpdate(i)){
+            modified = true;
+          }
+        });
+      });
+    }
 
     if(modified){
       recalculateFormulaCosts(f);
@@ -2638,9 +2653,9 @@ function propagateIngredientPriceToFormulas(rawKey, newPrice, newUnit, newDensit
     }
   });
 
-  // Si la fórmula activa en el editor fue modificada, actualizar visualmente sus filas en pantalla
+  // Si la fórmula activa en el editor fue modificada, actualizar visualmente sus filas (principal y sub-fórmulas)
   if(editingId && document.getElementById("view-editor")?.classList.contains("active")){
-    document.querySelectorAll("#ing-tbody tr").forEach(tr => {
+    document.querySelectorAll("#ing-tbody tr, #subformulas-container tbody tr").forEach(tr => {
       const inputs = tr.querySelectorAll("input");
       const sels = tr.querySelectorAll("select");
       const nom = priceKey(inputs[0]?.value);
@@ -2912,7 +2927,7 @@ function updateMergeBtn(){
 }
 
 // ── Funciones de Depuración, Purga y Unificación de Insumos ──
-function purgeIngredientFromDB(targetKey, targetNombre){
+function purgeIngredientFromDB(targetKey, targetNombre, recordTombstone = false){
   const kCanon = priceKey(targetKey);
   const nCanon = targetNombre ? priceKey(targetNombre) : "";
   const keysToDelete = new Set();
@@ -2929,7 +2944,15 @@ function purgeIngredientFromDB(targetKey, targetNombre){
     }
   });
   
-  keysToDelete.forEach(k => delete priceDB[k]);
+  const now = Date.now();
+  keysToDelete.forEach(k => {
+    delete priceDB[k];
+    if(recordTombstone && deletedMeta?.insumos) deletedMeta.insumos[k] = now;
+  });
+  if(recordTombstone && deletedMeta?.insumos){
+    if(kCanon) deletedMeta.insumos[kCanon] = now;
+    if(nCanon) deletedMeta.insumos[nCanon] = now;
+  }
 }
 
 function mergeStockIntoCanonical(oldKey, oldItem, canonicalKey, canonicalItem){
@@ -2956,9 +2979,9 @@ function replaceIngredientInFormulas(oldKey, oldNombre, canonicalItem){
   const nOld = oldNombre ? priceKey(oldNombre) : "";
   let countFormulas = 0;
 
-  formulas.forEach(f => {
-    let modified = false;
-    (f.ingredientes || []).forEach(i => {
+  const updateIngList = (list) => {
+    let mod = false;
+    (list || []).forEach(i => {
       const kIng = priceKey(i.nombre);
       if(kIng === kOld || (nOld && kIng === nOld)){
         i.nombre = canonicalItem.nombre;
@@ -2966,27 +2989,57 @@ function replaceIngredientInFormulas(oldKey, oldNombre, canonicalItem){
         if(canonicalItem.densidadMP) i.densidadMP = canonicalItem.densidadMP;
         if(canonicalItem.unidad) i.unidadCosto = canonicalItem.unidad;
         if(canonicalItem.precio !== null && canonicalItem.precio !== undefined) i.precio = canonicalItem.precio;
-        modified = true;
+        mod = true;
       }
     });
+    return mod;
+  };
+
+  formulas.forEach(f => {
+    let modified = updateIngList(f.ingredientes);
+    if(Array.isArray(f.subFormulas)){
+      f.subFormulas.forEach(sub => {
+        if(updateIngList(sub.ingredientes)){
+          modified = true;
+          // Consolidar duplicados únicamente dentro de la misma sub-fórmula y fase
+          const subMerged = new Map();
+          const newSubIngs = [];
+          (sub.ingredientes || []).forEach(i => {
+            const rk = priceKey(i.nombre) + ":::" + (i.fase || "");
+            if(subMerged.has(rk)){
+              const ex = subMerged.get(rk);
+              ex.porcentaje = Math.round(((parseFloat(ex.porcentaje)||0) + (parseFloat(i.porcentaje)||0)) * 1000) / 1000;
+            } else {
+              subMerged.set(rk, i);
+              newSubIngs.push(i);
+            }
+          });
+          sub.ingredientes = newSubIngs;
+        }
+      });
+    }
 
     if(modified){
       countFormulas++;
-      // Consolidar filas duplicadas del mismo ingrediente en la misma fase si coincidieran
+      // Consolidar filas duplicadas del mismo ingrediente respetando subFormulaId para no colapsar Kits
       const mergedMap = new Map();
       const newIngs = [];
       (f.ingredientes || []).forEach(i => {
-        const rowKey = priceKey(i.nombre) + ":::" + (i.fase || "");
+        const rowKey = (i.subFormulaId || "") + ":::" + priceKey(i.nombre) + ":::" + (i.fase || "");
         if(mergedMap.has(rowKey)){
           const existing = mergedMap.get(rowKey);
           existing.porcentaje = Math.round(((parseFloat(existing.porcentaje)||0) + (parseFloat(i.porcentaje)||0)) * 1000) / 1000;
+          if(existing.subFormulaPct !== undefined && i.subFormulaPct !== undefined){
+            existing.subFormulaPct = Math.round(((parseFloat(existing.subFormulaPct)||0) + (parseFloat(i.subFormulaPct)||0)) * 1000) / 1000;
+          }
         } else {
           mergedMap.set(rowKey, i);
           newIngs.push(i);
         }
       });
       f.ingredientes = newIngs;
-      f.ts = Date.now();
+      f.tsUpdated = Date.now();
+      recalculateFormulaCosts(f);
     }
   });
 
@@ -3004,9 +3057,21 @@ function removeIngredientFromFormulas(oldKey, oldNombre){
       const kIng = priceKey(i.nombre);
       return kIng !== kOld && (!nOld || kIng !== nOld);
     });
-    if(f.ingredientes.length !== beforeLen){
+    let subChanged = false;
+    if(Array.isArray(f.subFormulas)){
+      f.subFormulas.forEach(sub => {
+        const bLen = (sub.ingredientes || []).length;
+        sub.ingredientes = (sub.ingredientes || []).filter(i => {
+          const kIng = priceKey(i.nombre);
+          return kIng !== kOld && (!nOld || kIng !== nOld);
+        });
+        if(sub.ingredientes.length !== bLen) subChanged = true;
+      });
+    }
+    if(f.ingredientes.length !== beforeLen || subChanged){
       countFormulas++;
-      f.ts = Date.now();
+      f.tsUpdated = Date.now();
+      recalculateFormulaCosts(f);
     }
   });
 
@@ -3018,21 +3083,23 @@ function applyIngredientRename_noRerender(oldKey, newNombre){
   const oldItem = idx[oldKey] || priceDB[oldKey] || {};
   const oldNombre = oldItem.nombre || oldKey;
   
-  // Reemplazar en fórmulas
+  // Reemplazar en fórmulas y sub-fórmulas
   formulas.forEach(f => {
     let mod = false;
-    (f.ingredientes || []).forEach(i => {
+    const renameIn = (list) => (list || []).forEach(i => {
       const kIng = priceKey(i.nombre);
       if(kIng === priceKey(oldKey) || kIng === priceKey(oldNombre)){
         i.nombre = newNombre.trim();
         mod = true;
       }
     });
-    if(mod) f.ts = Date.now();
+    renameIn(f.ingredientes);
+    if(Array.isArray(f.subFormulas)) f.subFormulas.forEach(sub => renameIn(sub.ingredientes));
+    if(mod) f.tsUpdated = Date.now();
   });
   
   // Limpiar priceDB anterior
-  purgeIngredientFromDB(oldKey, oldNombre);
+  purgeIngredientFromDB(oldKey, oldNombre, true);
   persist();
 }
 
@@ -3075,16 +3142,18 @@ function renameIngredient(oldKey){
   if(!nuevo || !nuevo.trim() || nuevo.trim() === current) return;
   const canon = nuevo.trim();
 
-  // Actualizar fórmulas
+  // Actualizar fórmulas y sub-fórmulas
   formulas.forEach(f => {
     let mod = false;
-    (f.ingredientes || []).forEach(i => {
+    const rn = (list) => (list || []).forEach(i => {
       if(priceKey(i.nombre || i.inci) === oldKey || priceKey(i.nombre) === priceKey(current)){
         i.nombre = canon;
         mod = true;
       }
     });
-    if(mod) f.ts = Date.now();
+    rn(f.ingredientes);
+    if(Array.isArray(f.subFormulas)) f.subFormulas.forEach(sub => rn(sub.ingredientes));
+    if(mod) f.tsUpdated = Date.now();
   });
 
   // Mover en priceDB y purgar clave vieja
@@ -3093,15 +3162,17 @@ function renameIngredient(oldKey){
   if(oldItem){
     const updated = Object.assign({}, oldItem, { nombre: canon, ts: Date.now() });
     priceDB[newKey] = updated;
+    if(deletedMeta?.insumos) delete deletedMeta.insumos[newKey];
   }
   if(oldKey !== newKey){
-    purgeIngredientFromDB(oldKey, current);
+    purgeIngredientFromDB(oldKey, current, true);
   }
 
   persist();
   persistPriceDB();
   refreshAutocompleteLists();
   renderIngredientsDB();
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 }
 
 function mergeSelectedIngredients(){
@@ -3193,7 +3264,7 @@ function ejecutarUnificarInsumos(){
     const nFormulas = replaceIngredientInFormulas(secKey, secNombre, masterItem);
     totalFormulasUpdated += nFormulas;
 
-    purgeIngredientFromDB(secKey, secNombre);
+    purgeIngredientFromDB(secKey, secNombre, true);
   });
 
   persist();
@@ -3201,6 +3272,7 @@ function ejecutarUnificarInsumos(){
   refreshAutocompleteLists();
   closeModal("modal-unificar-insumos");
   renderIngredientsDB();
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 
   alert(`✓ ¡Unificación completada con éxito!\nSe unificaron ${secondaryKeys.length} duplicado(s) en "${masterItem.nombre}".\nSe actualizaron ${totalFormulasUpdated} fórmula(s) y se eliminaron definitivamente los duplicados.`);
 }
@@ -3309,10 +3381,10 @@ async function depurarInsumosFantasma(silent = false){
     }
   });
 
-  // 3. Revisar todas las fórmulas para unificar cualquier ingrediente que coincida con un canónico
+  // 3. Revisar todas las fórmulas (y sub-fórmulas de Kits) para unificar cualquier ingrediente que coincida con un canónico
   formulas.forEach(f => {
     let fMod = false;
-    (f.ingredientes || []).forEach(i => {
+    const unifyList = (list) => (list || []).forEach(i => {
       const kIng = priceKey(i.nombre);
       const cIngInci = cleanInciKey(i.inci);
       let match = canonByName.get(kIng) || (cIngInci ? canonByInci.get(cIngInci) : null);
@@ -3335,8 +3407,11 @@ async function depurarInsumosFantasma(silent = false){
         fMod = true;
       }
     });
+    unifyList(f.ingredientes);
+    if(Array.isArray(f.subFormulas)) f.subFormulas.forEach(sub => unifyList(sub.ingredientes));
     if(fMod){
-      f.ts = Date.now();
+      f.tsUpdated = Date.now();
+      recalculateFormulaCosts(f);
       formulasActualizadas++;
     }
   });
@@ -3364,9 +3439,10 @@ function deleteIngredientFromDB(key){
   const idx = buildIngredientsIndex();
   const item = idx[key];
   if(!item){
-    purgeIngredientFromDB(key);
+    purgeIngredientFromDB(key, "", true);
     persistPriceDB();
     renderIngredientsDB();
+    if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
     return;
   }
 
@@ -3375,10 +3451,11 @@ function deleteIngredientFromDB(key){
   // Si no está en ninguna fórmula, borrado directo permanente
   if(formulaCount === 0){
     if(!confirm(`¿Eliminar definitivamente el insumo "${item.nombre}" (${item.sku || 'Sin SKU'}) del catálogo de insumos?`)) return;
-    purgeIngredientFromDB(key, item.nombre);
+    purgeIngredientFromDB(key, item.nombre, true);
     persistPriceDB();
     refreshAutocompleteLists();
     renderIngredientsDB();
+    if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
     alert(`✓ Insumo "${item.nombre}" eliminado del catálogo.`);
     return;
   }
@@ -3462,13 +3539,14 @@ function ejecutarEliminarInsumo(){
     }
 
     const updatedCount = replaceIngredientInFormulas(key, item.nombre, targetItem);
-    purgeIngredientFromDB(key, item.nombre);
+    purgeIngredientFromDB(key, item.nombre, true);
 
     persist();
     persistPriceDB();
     refreshAutocompleteLists();
     closeModal("modal-eliminar-insumo");
     renderIngredientsDB();
+    if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
     alert(`✓ ¡Insumo unificado y eliminado exitosamente!\nSe actualizaron ${updatedCount} fórmula(s) para usar "${targetItem.nombre}". El insumo duplicado fue borrado del catálogo.`);
   } else if(action === "remove"){
     if(!confirm(`¿Estás completamente seguro de quitar "${item.nombre}" de las ${item.formulas.size} fórmula(s) donde aparece y eliminarlo del catálogo?`)){
@@ -3476,13 +3554,14 @@ function ejecutarEliminarInsumo(){
     }
 
     const countRemoved = removeIngredientFromFormulas(key, item.nombre);
-    purgeIngredientFromDB(key, item.nombre);
+    purgeIngredientFromDB(key, item.nombre, true);
 
     persist();
     persistPriceDB();
     refreshAutocompleteLists();
     closeModal("modal-eliminar-insumo");
     renderIngredientsDB();
+    if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
     alert(`✓ Insumo quitado de ${countRemoved} fórmula(s) y eliminado definitivamente del catálogo.`);
   }
 }
@@ -3752,26 +3831,40 @@ async function sendIngredientsDirectToERP(){
   const url = (savedUrl && !savedUrl.includes("frescuranaturalcosmeticos.com")) ? savedUrl : (document.getElementById("erp-api-url")?.value.trim() || defaultUrl);
   const token = localStorage.getItem("cosmolab_erp_token") || document.getElementById("erp-api-token")?.value.trim() || defaultToken;
   const idx = buildIngredientsIndex();
-  const items = Object.values(idx).map(r => ({
-    sku: r.sku,
-    item_type: "raw_material",
+  const items = Object.entries(idx).map(([key, r]) => ({
+    sku: r.sku || key,
+    code: r.sku || key,
+    item_type: (r.unidad === "u" || r.unidadStock === "u" || String(r.sku || "").startsWith("EMP-")) ? "packaging" : "raw_material",
+    name: r.nombre,
     commercial_name: r.nombre,
+    inci: r.inci || "",
     inci_name: r.inci || "",
+    category: r.fase || "General",
+    phase_default: r.fase || "",
+    density: r.densidadMP ? Number(r.densidadMP) : (getPreloadedDensity(r.nombre, r.inci) || 1.0),
     density_g_ml: r.densidadMP ? Number(r.densidadMP) : (getPreloadedDensity(r.nombre, r.inci) || 1.0),
+    supplier: [...r.proveedores].join(", "),
     suppliers: [...r.proveedores],
+    unit_cost: (r.precio!==null&&r.precio!==undefined) ? Number(r.precio) : 0,
     last_unit_cost: (r.precio!==null&&r.precio!==undefined) ? Number(r.precio) : null,
     cost_unit: r.unidad || "g",
-    phase_default: r.fase || ""
+    stock: parseFloat(r.stock) || 0,
+    min_stock: parseFloat(r.stockMin) || 0,
+    stock_unit: r.unidadStock || r.unidad || "g"
   }));
   try{
     const res = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { "Authorization": token.startsWith("Bearer ") ? token : `Bearer ${token}` } : {})
+        ...(token ? {
+          "Authorization": token.startsWith("Bearer ") ? token : `Bearer ${token}`,
+          "X-ERP-Token": token.replace(/^Bearer\s+/i, "")
+        } : {})
       },
       body: JSON.stringify({
         raw_materials: items,
+        insumos: items,
         catalog: items,
         mode: "replace",
         sync_mode: "master",
@@ -3781,7 +3874,7 @@ async function sendIngredientsDirectToERP(){
     });
     if(res.ok){
       const data = await res.json().catch(() => ({}));
-      alert(`✓ ¡Sincronización Maestra Exitosa!\n\nFormuLab envió sus ${items.length} materias primas oficiales al ERP en Modo Maestro.\n${data.message || 'El catálogo del ERP ha sido actualizado como reflejo exacto de FormuLab.'}`);
+      alert(`✓ ¡Sincronización Maestra Exitosa!\n\nFormuLab envió sus ${items.length} insumos (con precios y stock actual) al ERP en Modo Maestro.\n${data.message || 'El catálogo del ERP ha sido actualizado como reflejo exacto de FormuLab.'}`);
     } else {
       alert(`⚠ El ERP devolvió error HTTP ${res.status}.`);
     }
@@ -3793,6 +3886,7 @@ async function sendIngredientsDirectToERP(){
 // ── Sincronizar Insumos desde la API del ERP ──
 async function syncIngredientsFromERP(){
   const btn = document.getElementById("btn-sync-from-erp");
+  const origBtnText = btn ? btn.textContent : "🔄 Comparar con ERP";
   if(btn){ btn.disabled = true; btn.textContent = "⏳ Conectando al ERP..."; }
   const savedUrl = localStorage.getItem("cosmolab_erp_url");
   const url = (savedUrl && !savedUrl.includes("frescuranaturalcosmeticos.com")) ? savedUrl : "https://frescuradmin.vercel.app/api/insumos.php";
@@ -3802,7 +3896,10 @@ async function syncIngredientsFromERP(){
       method: "GET",
       headers: {
         "Accept": "application/json",
-        ...(token ? { "Authorization": token.startsWith("Bearer ") ? token : `Bearer ${token}` } : {})
+        ...(token ? {
+          "Authorization": token.startsWith("Bearer ") ? token : `Bearer ${token}`,
+          "X-ERP-Token": token.replace(/^Bearer\s+/i, "")
+        } : {})
       }
     });
     if(!res.ok) throw new Error(`HTTP ${res.status} (${res.statusText})`);
@@ -3819,7 +3916,7 @@ async function syncIngredientsFromERP(){
       document.getElementById("import-erp-file")?.click();
     }
   }finally{
-    if(btn){ btn.disabled = false; btn.textContent = "🔄 Traer desde ERP (API)"; }
+    if(btn){ btn.disabled = false; btn.textContent = origBtnText; }
   }
 }
 
@@ -4360,12 +4457,16 @@ function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor,
   delete targetEntry._isAlias;
   delete targetEntry.canonicalKey;
 
-  if(kNombre) priceDB[kNombre] = targetEntry;
+  if(kNombre){
+    priceDB[kNombre] = targetEntry;
+    if(deletedMeta?.insumos) delete deletedMeta.insumos[kNombre];
+  }
   if(kInci && kInci !== kNombre){
     priceDB[kInci] = Object.assign({}, targetEntry, {
       _isAlias: true,
       canonicalKey: kNombre || primaryKey
     });
+    if(deletedMeta?.insumos) delete deletedMeta.insumos[kInci];
   }
   
   persistPriceDB();
@@ -4763,10 +4864,14 @@ function openEditor(id){
     (f?.ingredientes||[]).forEach(i=>addIngRow(i, "ing-tbody"));
   }
 
-  // Autocompletar precios conocidos en filas que no traigan precio (ej. fórmulas importadas o antiguas)
+  // Autocompletar precios e INCIs conocidos desde el catálogo local sin disparar llamadas IA ni modificar priceDB
   document.querySelectorAll("#ing-tbody tr, #subformulas-container tbody tr").forEach(tr=>{
-    const pInput = tr.querySelectorAll("input")[4];
-    if(!pInput || !pInput.value) autofillPrice(tr);
+    const inputs = tr.querySelectorAll("input");
+    const inciInput = inputs[1];
+    const pInput = inputs[4];
+    if(!pInput?.value || !inciInput?.value){
+      autofillPrice(tr, { source: "init", skipAi: true, skipRemember: true });
+    }
   });
   updatePct(); updateSaveBtn();
   const panel=document.getElementById("inci-display-panel");
@@ -4795,22 +4900,23 @@ function editFormula(id){
 
 function addIngRow(data, targetTbodyId = "ing-tbody"){
   const id=uid(); const tr=document.createElement("tr"); tr.dataset.id=id;
+  tr.dataset.lastNombre = priceKey(data?.nombre || "");
   const initialDens = data?.densidadMP || (data?.nombre || data?.inci ? getPreloadedDensity(data?.nombre, data?.inci) : '') || '';
   const pctVal = (data?.subFormulaPct !== undefined && data?.subFormulaPct !== null) ? data.subFormulaPct : (data?.porcentaje || '');
   tr.innerHTML=`
-    <td><input class="input" list="dl-ing-nombres" placeholder="Nombre Comercial" value="${esc(data?.nombre||'')}" oninput="updatePct(); debounceAutofill(this.closest('tr'))" onblur="autofillPrice(this.closest('tr'))"></td>
-    <td><input class="input" placeholder="INCI" value="${esc(data?.inci||'')}" oninput="updatePct()" onblur="autofillPrice(this.closest('tr'))"></td>
-    <td><input class="input" list="dl-proveedores" placeholder="Proveedor" value="${esc(data?.proveedor||'')}" onblur="autofillPrice(this.closest('tr'))"></td>
-    <td><select class="input" onchange="autofillPrice(this.closest('tr'))">${PHASES.map(p=>`<option value="${p}"${(data?.fase||'')==p?" selected":""}>${p||"—"}</option>`).join("")}</select></td>
+    <td><input class="input" list="dl-ing-nombres" placeholder="Nombre Comercial" value="${esc(data?.nombre||'')}" oninput="updatePct(); debounceAutofill(this.closest('tr'))" onblur="autofillPrice(this.closest('tr'), { source: 'name-blur' })"></td>
+    <td><input class="input" placeholder="INCI" value="${esc(data?.inci||'')}" oninput="this.dataset.manual='1'; updatePct()" onblur="autofillPrice(this.closest('tr'), { source: 'inci-blur' })"></td>
+    <td><input class="input" list="dl-proveedores" placeholder="Proveedor" value="${esc(data?.proveedor||'')}" onblur="autofillPrice(this.closest('tr'), { source: 'field-blur' })"></td>
+    <td><select class="input" onchange="autofillPrice(this.closest('tr'), { source: 'field-blur' })">${PHASES.map(p=>`<option value="${p}"${(data?.fase||'')==p?" selected":""}>${p||"—"}</option>`).join("")}</select></td>
     <td><input class="input" type="number" placeholder="%" min="0" max="100" step="0.01" value="${pctVal}" oninput="updatePct()"></td>
-    <td><input class="input" type="number" placeholder="0" min="0" step="any" value="${data?.precio||''}" oninput="updateCosts()" onblur="autofillPrice(this.closest('tr'))" style="font-family:var(--fm);width:100%"></td>
-    <td><select class="input" onchange="updateCosts(); autofillPrice(this.closest('tr'))" style="font-size:11px;padding:6px 4px">
+    <td><input class="input" type="number" placeholder="0" min="0" step="any" value="${data?.precio||''}" oninput="updateCosts()" onblur="autofillPrice(this.closest('tr'), { source: 'field-blur' })" style="font-family:var(--fm);width:100%"></td>
+    <td><select class="input" onchange="updateCosts(); autofillPrice(this.closest('tr'), { source: 'field-blur' })" style="font-size:11px;padding:6px 4px">
       <option value="g"  ${(data?.unidadCosto||'g')==='g' ?'selected':''}>/ g</option>
       <option value="mg" ${(data?.unidadCosto||'g')==='mg'?'selected':''}>/ mg</option>
       <option value="mL" ${(data?.unidadCosto||'g')==='mL'?'selected':''}>/ mL</option>
       <option value="uL" ${(data?.unidadCosto||'g')==='uL'?'selected':''}>/ uL</option>
     </select></td>
-    <td><input class="input td-densidad-mp" type="number" placeholder="1.0" min="0.1" step="0.001" value="${initialDens}" oninput="updateCosts()" onblur="autofillPrice(this.closest('tr'))" style="font-family:var(--fm);width:100%;font-size:11px" title="Densidad específica del insumo (g/mL). Solo requerida si el costo o uso es en mL/L"></td>
+    <td><input class="input td-densidad-mp" type="number" placeholder="1.0" min="0.1" step="0.001" value="${initialDens}" oninput="updateCosts()" onblur="autofillPrice(this.closest('tr'), { source: 'field-blur' })" style="font-family:var(--fm);width:100%;font-size:11px" title="Densidad específica del insumo (g/mL). Solo requerida si el costo o uso es en mL/L"></td>
     <td style="text-align:right;font-family:var(--fm);font-size:12px;color:var(--muted);white-space:nowrap" class="td-ing-cost">—</td>
     <td class="td-rm"><button class="btn-dsf" onclick="removeIngRow(this)">✕</button></td>`;
   const tb = document.getElementById(targetTbodyId) || document.getElementById("ing-tbody");
@@ -5005,16 +5111,82 @@ function applyKitTotalWeightToLoteRef(showFeedback = true){
 }
 
 let __autofillTimer = null;
+const __inciAutoCache = {};
+
 function debounceAutofill(tr){
   clearTimeout(__autofillTimer);
-  __autofillTimer = setTimeout(()=>autofillPrice(tr), 400);
+  __autofillTimer = setTimeout(()=>autofillPrice(tr, { source: "name-input", skipAi: true, skipRemember: true }), 350);
 }
 
-function autofillPrice(tr){
-  if(!tr) return;
+async function autoFetchInciForRow(tr, nombre){
+  if(!tr || !nombre || nombre.length < 3) return;
+  const kName = priceKey(nombre);
+  if(!kName) return;
   const inputs = tr.querySelectorAll("input");
   const sels   = tr.querySelectorAll("select");
-  const nombre = inputs[0]?.value.trim();
+  const inciInput = inputs[1];
+  const faseSel   = sels[0];
+  const densInput = inputs[5];
+  if(!inciInput || inciInput.value.trim()) return;
+  if(tr.dataset.fetchingInciFor === kName) return;
+
+  const applyInciResult = (d) => {
+    if(!tr.isConnected) return;
+    if(priceKey(inputs[0]?.value.trim()) !== kName) return;
+    if(!inciInput.value.trim() && d?.inci){
+      inciInput.value = d.inci;
+      inciInput.dataset.manual = "";
+    }
+    if(faseSel && !faseSel.value && d?.fase){
+      const letra = String(d.fase).trim().charAt(0).toUpperCase();
+      const matchedPhase = PHASES.find(p => p && p.startsWith(letra + " "));
+      if(matchedPhase) faseSel.value = matchedPhase;
+    }
+    if(densInput && !densInput.value && d?.densidad_tipica_g_ml){
+      densInput.value = d.densidad_tipica_g_ml;
+    }
+    updatePct();
+    updateCosts();
+    rememberPrice(
+      inputs[0]?.value.trim() || nombre,
+      inciInput?.value,
+      inputs[4]?.value,
+      sels[1]?.value || "g",
+      densInput?.value,
+      inputs[2]?.value,
+      faseSel?.value
+    );
+  };
+
+  if(__inciAutoCache[kName]){
+    applyInciResult(__inciAutoCache[kName]);
+    return;
+  }
+
+  tr.dataset.fetchingInciFor = kName;
+  const origPh = inciInput.placeholder || "INCI";
+  inciInput.placeholder = "Buscando INCI…";
+  try{
+    const text = await callGroq([{role:"user", content:`Ingrediente: ${nombre}`}], SYS.inci, 400);
+    const d = JSON.parse(text.replace(/```json|```/g, "").trim());
+    if(d && d.inci){
+      __inciAutoCache[kName] = d;
+      applyInciResult(d);
+    }
+  }catch(_err){
+    // Silencioso: no interrumpir al formulador si no hay red o la IA no reconoce un nombre interno
+  }finally{
+    if(tr.isConnected && inciInput) inciInput.placeholder = origPh;
+    if(tr.dataset.fetchingInciFor === kName) delete tr.dataset.fetchingInciFor;
+  }
+}
+
+function autofillPrice(tr, opts = {}){
+  if(!tr) return;
+  const source = opts.source || "field-blur";
+  const inputs = tr.querySelectorAll("input");
+  const sels   = tr.querySelectorAll("select");
+  const nombre = inputs[0]?.value.trim() || "";
   const inciInput   = inputs[1];
   const provInput   = inputs[2];
   const faseSel     = sels[0];
@@ -5023,20 +5195,77 @@ function autofillPrice(tr){
   const densInput   = inputs[5];
   if(!nombre && !inciInput?.value.trim()) return;
 
+  const curNameKey = priceKey(nombre);
+  const prevNameKey = tr.dataset.lastNombre || "";
+  const nameChanged = curNameKey !== prevNameKey;
+
   const idx = buildIngredientsIndex();
   let found = null;
-  if(nombre) found = idx[priceKey(nombre)];
-  if(!found && inciInput?.value){
-    const kInci = priceKey(inciInput.value);
-    found = Object.values(idx).find(r => r.inci && priceKey(r.inci) === kInci);
-  }
-  if(!found){
-    const lookup = lookupPrice(nombre, inciInput?.value);
-    if(lookup && !lookup._isAlias) found = lookup;
+
+  if(source === "inci-blur"){
+    if(inciInput?.value.trim()){
+      const kInci = priceKey(inciInput.value);
+      const cInci = cleanInciKey(inciInput.value);
+      found = Object.values(idx).find(r => r.inci && (priceKey(r.inci) === kInci || (cInci && cleanInciKey(r.inci) === cInci)));
+    }
+    if(!found && nombre) found = idx[curNameKey] || (priceDB[curNameKey] && !priceDB[curNameKey]._isAlias ? priceDB[curNameKey] : null);
+  } else {
+    // Búsqueda estricta por Nombre Comercial cuando se está editando o inicializando el nombre
+    if(nombre){
+      found = idx[curNameKey] || null;
+      if(!found && priceDB[curNameKey] && !priceDB[curNameKey]._isAlias) found = priceDB[curNameKey];
+      if(!found && source === "init" && inciInput?.value.trim()){
+        const kInci = priceKey(inciInput.value);
+        found = Object.values(idx).find(r => r.inci && priceKey(r.inci) === kInci);
+      }
+    } else if(source === "init" && inciInput?.value.trim()){
+      const kInci = priceKey(inciInput.value);
+      found = Object.values(idx).find(r => r.inci && priceKey(r.inci) === kInci);
+    }
   }
 
-  if(found){
-    if(inputs[0] && !inputs[0].value && found.nombre) inputs[0].value = found.nombre;
+  if(source === "name-input" || source === "name-blur"){
+    if(!nombre){
+      if(nameChanged) tr.dataset.lastNombre = "";
+      return;
+    }
+    if(nameChanged){
+      if(inciInput) inciInput.dataset.manual = "";
+      if(found){
+        if(inciInput) inciInput.value = found.inci || "";
+        if(provInput) provInput.value = found.proveedor || (found.proveedores && [...found.proveedores][0]) || "";
+        if(faseSel) faseSel.value = found.fase || "";
+        if(precioInput) precioInput.value = (found.precio !== null && found.precio !== undefined) ? found.precio : "";
+        if(unidadSel) unidadSel.value = found.unidad || found.unidadCosto || "g";
+        if(densInput) densInput.value = found.densidadMP || getPreloadedDensity(nombre, found.inci) || "";
+        tr.dataset.lastNombre = curNameKey;
+      } else if(source === "name-blur"){
+        // El usuario escribió un ingrediente distinto que aún no existe en catálogo: limpiar campos heredados del ingrediente previo
+        if(inciInput && !inciInput.dataset.manual) inciInput.value = "";
+        if(provInput) provInput.value = "";
+        if(precioInput) precioInput.value = "";
+        if(densInput) densInput.value = getPreloadedDensity(nombre, "") || "";
+        tr.dataset.lastNombre = curNameKey;
+      }
+    } else if(found){
+      if(inciInput && !inciInput.value && found.inci) inciInput.value = found.inci;
+      if(provInput && !provInput.value && (found.proveedor || (found.proveedores && [...found.proveedores][0]))) {
+        provInput.value = found.proveedor || [...found.proveedores][0];
+      }
+      if(faseSel && !faseSel.value && found.fase) faseSel.value = found.fase;
+      if(precioInput && !precioInput.value && found.precio !== null && found.precio !== undefined){
+        precioInput.value = found.precio;
+        if(unidadSel) unidadSel.value = found.unidad || found.unidadCosto || "g";
+      }
+      if(densInput && !densInput.value && found.densidadMP){
+        densInput.value = found.densidadMP;
+      }
+    }
+  } else if(found){
+    if(source === "inci-blur" && inputs[0] && !inputs[0].value && found.nombre){
+      inputs[0].value = found.nombre;
+      tr.dataset.lastNombre = priceKey(found.nombre);
+    }
     if(inciInput && !inciInput.value && found.inci) inciInput.value = found.inci;
     if(provInput && !provInput.value && (found.proveedor || (found.proveedores && [...found.proveedores][0]))) {
       provInput.value = found.proveedor || [...found.proveedores][0];
@@ -5044,26 +5273,37 @@ function autofillPrice(tr){
     if(faseSel && !faseSel.value && found.fase) faseSel.value = found.fase;
     if(precioInput && !precioInput.value && found.precio !== null && found.precio !== undefined){
       precioInput.value = found.precio;
-      if(unidadSel) unidadSel.value = found.unidad || "g";
+      if(unidadSel) unidadSel.value = found.unidad || found.unidadCosto || "g";
     }
     if(densInput && !densInput.value && found.densidadMP){
       densInput.value = found.densidadMP;
     }
   }
+
   if(densInput && !densInput.value){
     const pre = getPreloadedDensity(inputs[0]?.value.trim() || nombre, inciInput?.value);
     if(pre) densInput.value = pre;
   }
-  // Registrar de una vez en el Catálogo de Insumos con resolución canónica
-  rememberPrice(
-    inputs[0]?.value.trim() || nombre,
-    inciInput?.value,
-    precioInput?.value,
-    unidadSel?.value || "g",
-    densInput?.value,
-    provInput?.value,
-    faseSel?.value
-  );
+
+  updatePct();
+
+  // Auto-diligenciar INCI por IA si el ingrediente tiene nombre válido pero aún no tiene INCI en catálogo
+  if(!opts.skipAi && source === "name-blur" && nombre.length >= 3 && inciInput && !inciInput.value.trim()){
+    autoFetchInciForRow(tr, nombre);
+  }
+
+  // No contaminar priceDB durante la escritura parcial ni al abrir el editor
+  if(!opts.skipRemember && source !== "name-input" && source !== "init" && inputs[0]?.value.trim()){
+    rememberPrice(
+      inputs[0].value.trim(),
+      inciInput?.value,
+      precioInput?.value,
+      unidadSel?.value || "g",
+      densInput?.value,
+      provInput?.value,
+      faseSel?.value
+    );
+  }
   updateCosts();
 }
 
@@ -5402,7 +5642,7 @@ function updateCosts(){
   const costoConOH   = Math.round(costoMPconOH + otherTotal);
   const costoPorG    = costoConOH/loteRef;          // costo por gramo del lote
   const costo100     = Math.round(costoPorG*100);
-  const pvp100       = Math.round(costo100/(1-margen));
+  const pvp100       = margen < 1 ? Math.round(costo100/(1-margen)) : costo100;
 
   const set=(id,val)=>{ const el=document.getElementById(id); if(el) el.textContent=fmtMoney(val); };
   set("cs-mp",totalCostoMP);
@@ -5437,7 +5677,7 @@ function updateCosts(){
         }
       });
       const costoPres  = costoBulk + costoEmpaque;
-      const pvpPres    = costoPres / (1-margen);
+      const pvpPres    = margen < 1 ? (costoPres / (1-margen)) : costoPres;
       const hasEmpaque = costoEmpaque > 0;
       return `<div class="pres-summary-box" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:5px">
         <div class="cost-box-label" style="font-weight:700;color:var(--text);font-size:12px">${esc(p.nombre||p.cantidad+" "+p.unidad)} (${p.cantidad} ${p.unidad})</div>
@@ -5479,7 +5719,7 @@ function computeCostSnapshot(){
   const costoMPconOH = totalCostoMP*(1+overhead);
   const costoConOH = Math.round(costoMPconOH + otherTotal);
   const costo100 = Math.round((costoConOH/loteRef)*100);
-  const pvp100 = Math.round(costo100/(1-margen));
+  const pvp100 = margen < 1 ? Math.round(costo100/(1-margen)) : costo100;
   const pres=getPresentations();
   const toGrams={g:1,oz:28.35,kg:1000,mL:fDensidad,L:1000*fDensidad};
   const costoPorG=costoConOH/loteRef;
@@ -5500,7 +5740,7 @@ function computeCostSnapshot(){
       }
     });
     const costoPres = Math.round(costoBulk + costoEmpaque);
-    const pvpPres = Math.round(costoPres / (1 - margen));
+    const pvpPres = margen < 1 ? Math.round(costoPres / (1 - margen)) : costoPres;
     return {
       ...p,
       costoBulk: Math.round(costoBulk),
@@ -5547,14 +5787,21 @@ function buildFormulaFromEditor(existing, opts){
       version: existing.version || "v?",
       ts: existing.tsUpdated || existing.ts || Date.now(),
       note: versionNote || "Sin descripción",
-      ingredientes: existing.ingredientes ? JSON.parse(JSON.stringify(existing.ingredientes)) : []
+      ingredientes: existing.ingredientes ? JSON.parse(JSON.stringify(existing.ingredientes)) : [],
+      subFormulas: Array.isArray(existing.subFormulas) ? JSON.parse(JSON.stringify(existing.subFormulas)) : []
     });
   }
   const {costoPer100,pvpPer100,presentaciones: calculatedPres}=computeCostSnapshot();
   const subFormulas = getSubFormulasFromEditor();
   const rawIngs = getIngredientes();
+  const loteRefRaw = parseFloat(document.getElementById("f-lote-ref").value);
+  const overheadRaw = parseFloat(document.getElementById("f-overhead").value);
+  const densRaw = parseFloat(document.getElementById("f-densidad").value);
+  const margenRaw = parseFloat(document.getElementById("f-margen").value);
+  const fId = (existing && existing.id) ? existing.id : (editingId || uid());
+  if(deletedMeta?.formulas) delete deletedMeta.formulas[String(fId)];
   return {
-    id: (existing && existing.id) ? existing.id : (editingId || uid()),
+    id: fId,
     nombre,
     categoriaId: document.getElementById("f-categoria").value,
     status: document.getElementById("f-status").value,
@@ -5562,10 +5809,10 @@ function buildFormulaFromEditor(existing, opts){
     descripcion: document.getElementById("f-descripcion").value.trim(),
     ph: document.getElementById("f-ph").value.trim(),
     notas: document.getElementById("f-notas").value.trim(),
-    loteRef: parseFloat(document.getElementById("f-lote-ref").value)||1000,
-    overhead: parseFloat(document.getElementById("f-overhead").value)||15,
-    densidad: parseFloat(document.getElementById("f-densidad").value)||1,
-    margen: parseFloat(document.getElementById("f-margen").value)||40,
+    loteRef: !isNaN(loteRefRaw) && loteRefRaw > 0 ? loteRefRaw : 1000,
+    overhead: !isNaN(overheadRaw) && overheadRaw >= 0 ? overheadRaw : 15,
+    densidad: !isNaN(densRaw) && densRaw > 0 ? densRaw : 1,
+    margen: !isNaN(margenRaw) && margenRaw >= 0 ? margenRaw : 40,
     costoPer100, pvpPer100,
     subFormulas: subFormulas.length > 1 ? subFormulas : [],
     ingredientes: subFormulas.length > 1 ? rawIngs : rawIngs.sort((a,b)=>(parseFloat(b.porcentaje)||0)-(parseFloat(a.porcentaje)||0)),
@@ -5714,13 +5961,38 @@ function getProcSteps(containerId){
     .map(t=>t.value.trim()).filter(Boolean);
 }
 
+function formatFormulaIngsForAI(f, batchGrams = null){
+  if(!f) return "";
+  if(Array.isArray(f.subFormulas) && f.subFormulas.length > 1){
+    const totalKitG = f.subFormulas.reduce((s, x) => s + (parseFloat(x.pesoG) || 0), 0) || 1;
+    return f.subFormulas.map((sub, idx) => {
+      const share = (parseFloat(sub.pesoG) || 0) / totalKitG;
+      const subBatchG = batchGrams ? (batchGrams * share) : (parseFloat(sub.pesoG) || 100);
+      const rows = (sub.ingredientes || []).map(i => {
+        const pct = parseFloat(i.porcentaje) || 0;
+        const grStr = batchGrams ? ` | ${((pct / 100) * subBatchG).toFixed(2)}g` : "";
+        return `  - ${i.nombre} (INCI: ${i.inci || "—"}) | Fase: ${i.fase || "—"} | ${pct}%${grStr}`;
+      }).join("\n");
+      return `Sub-fórmula ${idx + 1}: ${sub.nombre || ("Componente " + (idx + 1))} (Peso unitario: ${sub.pesoG}g${batchGrams ? `, masa en lote: ${subBatchG.toFixed(1)}g` : ""}):\n${rows}`;
+    }).join("\n\n");
+  }
+  return (f.ingredientes || []).map(i => {
+    const pct = parseFloat(i.porcentaje) || 0;
+    const grStr = batchGrams ? ` | ${((pct / 100) * batchGrams).toFixed(2)}g` : "";
+    return `- ${i.nombre} (INCI: ${i.inci || "—"}) | Fase: ${i.fase || "—"} | ${pct}%${grStr}`;
+  }).join("\n");
+}
+
 async function generarProcedimientoEditor(){
   const ings=getIngredientes();
   if(!ings.length){ alert("Agrega ingredientes primero."); return; }
   const loteRef=parseFloat(document.getElementById("f-lote-ref")?.value)||1000;
   document.getElementById("proc-gen-loading").style.display="flex";
   document.getElementById("proc-gen-status").textContent="";
-  const ingText=ings.map(i=>`- ${i.nombre} (${i.inci||"—"}) | Fase: ${i.fase||"—"} | ${i.porcentaje}%`).join("\n");
+  const subFormulas = getSubFormulasFromEditor();
+  const ingText = subFormulas.length > 1
+    ? formatFormulaIngsForAI({ subFormulas, ingredientes: ings }, null)
+    : ings.map(i=>`- ${i.nombre} (${i.inci||"—"}) | Fase: ${i.fase||"—"} | ${i.porcentaje}%`).join("\n");
   const nombre=document.getElementById("f-nombre").value||"la fórmula";
   try{
     const res=await callGroq(
@@ -5740,7 +6012,11 @@ async function generarProcedimientoEditor(){
 
 function deleteFormula(id){
   if(!confirm("¿Eliminar esta fórmula?")) return;
-  formulas=formulas.filter(f=>f.id!==id); persist(); renderCards();
+  if(deletedMeta?.formulas) deletedMeta.formulas[String(id)] = Date.now();
+  formulas=formulas.filter(f=>String(f.id)!==String(id));
+  persist();
+  renderCards();
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 }
 
 // ═══════════════════════════════════════════════
@@ -5865,6 +6141,16 @@ function openLote(id){
   renderLote(); openModal("modal-lote");
 }
 
+function getPackagingMaterialsList(selectedPres){
+  if(!selectedPres) return [];
+  return [
+    { tipo: "Envase / Frasco", nombre: selectedPres.envase, icon: "🍶" },
+    { tipo: "Tapa / Gotero", nombre: selectedPres.tapa, icon: "💧" },
+    { tipo: "Etiqueta / Sticker", nombre: selectedPres.etiqueta, icon: "🏷️" },
+    { tipo: "Caja / Empaque", nombre: selectedPres.caja, icon: "📦" }
+  ].filter(item => item.nombre && item.nombre.trim());
+}
+
 function getLotePackagingState(f, opts = {}){
   const g = parseFloat(document.getElementById("lote-size")?.value) || 0;
   const mermaEl = document.getElementById("lote-merma");
@@ -5911,12 +6197,7 @@ function getLotePackagingState(f, opts = {}){
     }
   }
 
-  const packagingList = selectedPres ? [
-    { tipo: "Envase / Frasco", nombre: selectedPres.envase, icon: "🍶" },
-    { tipo: "Tapa / Gotero", nombre: selectedPres.tapa, icon: "💧" },
-    { tipo: "Etiqueta / Sticker", nombre: selectedPres.etiqueta, icon: "🏷️" },
-    { tipo: "Caja / Empaque", nombre: selectedPres.caja, icon: "📦" }
-  ].filter(item => item.nombre && item.nombre.trim()) : [];
+  const packagingList = getPackagingMaterialsList(selectedPres);
 
   return { g, mermaPct, netBulkG, selectedPres, unitWeightG, unitsToPackage, sobranteG, faltanteBulkG, packagingList };
 }
@@ -6379,7 +6660,7 @@ async function generarProcedimiento(){
   const f=activeFormula; const g=parseFloat(document.getElementById("lote-size").value)||1000;
   document.getElementById("btn-gen-proc").style.display="none";
   document.getElementById("proc-loading").style.display="flex";
-  const ingText=f.ingredientes.map(i=>`- ${i.nombre} (${i.inci}) | Fase: ${i.fase||"—"} | ${i.porcentaje}% | ${((parseFloat(i.porcentaje)||0)/100*g).toFixed(2)}g`).join("\n");
+  const ingText = formatFormulaIngsForAI(f, g);
   try{
     const res=await callGroq([{role:"user",content:`Fórmula: ${f.nombre}\nLote: ${g}g\n${ingText}`}],SYS.procedimiento,2000);
     document.getElementById("proc-text").textContent=res;
@@ -6402,7 +6683,7 @@ async function openSim(id){
   document.getElementById("sim-error").style.display="none";
   openModal("modal-sim");
   const f=activeFormula; const cat=categories.find(c=>c.id===f.categoriaId);
-  const ingText=f.ingredientes.map(i=>`- ${i.nombre} (INCI: ${i.inci}) | ${i.porcentaje}% | Fase: ${i.fase||"—"}`).join("\n");
+  const ingText = formatFormulaIngsForAI(f, null);
   try{
     const res=await callGroq([{role:"user",content:`Fórmula: ${f.nombre}\nCategoría: ${cat?.nombre||"—"}\nDescripción: ${f.descripcion||"—"}\npH objetivo: ${f.ph||"—"}\n\n${ingText}`}],SYS.simulador,2500);
     document.getElementById("sim-text").textContent=res;
@@ -6427,7 +6708,7 @@ async function openExperto(id){
 
 function fCtx(f){
   const cat=categories.find(c=>c.id===f.categoriaId);
-  const ingText=f.ingredientes.map(i=>`- ${i.nombre} (${i.inci}) | ${i.porcentaje}% | Fase: ${i.fase||"—"}`).join("\n");
+  const ingText = formatFormulaIngsForAI(f, null);
   return `Fórmula: ${f.nombre} | Categoría: ${cat?.nombre||"—"} | Estado: ${f.status||"—"} | pH: ${f.ph||"—"}\nIngredientes:\n${ingText}\nNotas: ${f.notas||"—"}`;
 }
 
@@ -6474,14 +6755,18 @@ function restoreVersion(formulaId, versionIndex){
     version: f.version || "anterior",
     ts: f.tsUpdated || Date.now(),
     note: "Automático antes de restaurar " + target.version,
-    ingredientes: [...f.ingredientes]
+    ingredientes: JSON.parse(JSON.stringify(f.ingredientes || [])),
+    subFormulas: Array.isArray(f.subFormulas) ? JSON.parse(JSON.stringify(f.subFormulas)) : []
   });
   f.version = target.version + " (restaurada)";
-  f.ingredientes = JSON.parse(JSON.stringify(target.ingredientes));
+  f.ingredientes = JSON.parse(JSON.stringify(target.ingredientes || []));
+  f.subFormulas = Array.isArray(target.subFormulas) ? JSON.parse(JSON.stringify(target.subFormulas)) : [];
   f.tsUpdated = Date.now();
+  recalculateFormulaCosts(f);
   persist();
   closeModal("modal-versions");
   renderCards();
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
   alert(`Versión ${target.version} restaurada con éxito.`);
 }
 
@@ -6873,7 +7158,7 @@ async function printLote(){
     </div>`;
   } else {
     const pasosOriginales = f.procedimiento.map((s,idx)=>typeof s==='string'?`${idx+1}. ${s}`:`${idx+1}. ${s.texto||s}`).join("\n");
-    if(btn){ btn.disabled=true; btn.textContent="Adaptando cantidades a ${g}g…"; }
+    if(btn){ btn.disabled=true; btn.textContent=`Adaptando cantidades a ${g}g…`; }
     try{
       const ingText = gramosPorIngrediente
         .map(i=>`- ${i.nombre} (${i.inci||"—"}) | Fase: ${i.fase} | ${i.porcentaje}% | ${i.gramos} g`)
@@ -7316,6 +7601,7 @@ function upsertProductionLog(data){
       tsUpdated: now
     };
     productionLogs.unshift(entry);
+    if(deletedMeta?.produccion) delete deletedMeta.produccion[String(entry.id)];
     return entry;
   }
 }
@@ -7393,8 +7679,9 @@ function getFilteredProductionLogs(){
     const ym = l.mes || (l.fecha ? l.fecha.slice(0, 7) : "");
     if(monthVal !== "all" && ym !== monthVal) return false;
     if(prodVal !== "all" && String(l.formulaId || l.formulaNombre) !== prodVal && l.formulaNombre !== prodVal) return false;
-    if(statusVal === "completed" && !l.stockDescontado) return false;
+    if((statusVal === "produced" || statusVal === "completed") && !l.stockDescontado) return false;
     if(statusVal === "bmr_only" && l.stockDescontado) return false;
+    if(statusVal === "erp_synced" && !l.erpSynced) return false;
     if(statusVal === "erp_pending" && l.erpSynced) return false;
     if(searchVal){
       const hay = `${l.loteCode || ""} ${l.formulaNombre || ""} ${l.presentacionNombre || ""} ${l.operario || ""} ${l.verificador || ""} ${l.fecha || ""}`.toLowerCase();
@@ -7505,6 +7792,39 @@ function renderProductionLogs(){
   }).join("");
 }
 
+function applyProductionLogToLoteModal(log, f){
+  const presSel = document.getElementById("lote-pres-select");
+  if(presSel){
+    const presos = f.presentaciones || [];
+    const targetLabel = priceKey(log.presentacionNombre || "");
+    if(targetLabel === "solo a granel" || (log.unidades === 0 && !log.presentacionCantidad)){
+      presSel.value = "none";
+    } else {
+      const idxMatch = presos.findIndex(p => {
+        const lbl1 = priceKey(p.nombre ? `${p.nombre} (${p.cantidad} ${p.unidad})` : `${p.cantidad} ${p.unidad}`);
+        const matchLabel = lbl1 && lbl1 === targetLabel;
+        const matchQty = (parseFloat(p.cantidad) || 0) === (parseFloat(log.presentacionCantidad) || 0) &&
+                         priceKey(p.unidad || "g") === priceKey(log.presentacionUnidad || "g");
+        return matchLabel || (log.presentacionCantidad > 0 && matchQty);
+      });
+      if(idxMatch >= 0) presSel.value = String(idxMatch);
+    }
+  }
+  const sizeInput = document.getElementById("lote-size");
+  const unitsInput = document.getElementById("lote-units");
+  const codeInput = document.getElementById("bmr-lote-code");
+  const opInput = document.getElementById("bmr-operario");
+  const qaInput = document.getElementById("bmr-verificador");
+  const mermaInput = document.getElementById("lote-merma");
+  if(sizeInput && log.loteGramos > 0) sizeInput.value = log.loteGramos;
+  if(unitsInput && log.unidades >= 0) unitsInput.value = log.unidades;
+  if(codeInput && log.loteCode) codeInput.value = log.loteCode;
+  if(opInput && log.operario) opInput.value = log.operario;
+  if(qaInput && log.verificador) qaInput.value = log.verificador;
+  if(mermaInput && log.mermaPct !== undefined) mermaInput.value = log.mermaPct;
+  renderLote({ fromUnitsInput: (log.unidades || 0) > 0 });
+}
+
 async function reprintProductionLogBMR(logId){
   const log = (productionLogs || []).find(x => String(x.id) === String(logId));
   if(!log) return;
@@ -7522,17 +7842,7 @@ async function reprintProductionLogBMR(logId){
     return;
   }
   openLote(f.id);
-  const sizeInput = document.getElementById("lote-size");
-  const unitsInput = document.getElementById("lote-units");
-  const codeInput = document.getElementById("bmr-lote-code");
-  const opInput = document.getElementById("bmr-operario");
-  const qaInput = document.getElementById("bmr-verificador");
-  if(sizeInput && log.loteGramos > 0) sizeInput.value = log.loteGramos;
-  if(unitsInput && log.unidades > 0) unitsInput.value = log.unidades;
-  if(codeInput && log.loteCode) codeInput.value = log.loteCode;
-  if(opInput && log.operario) opInput.value = log.operario;
-  if(qaInput && log.verificador) qaInput.value = log.verificador;
-  renderLote({ fromUnitsInput: log.unidades > 0 });
+  applyProductionLogToLoteModal(log, f);
   await printLote();
 }
 
@@ -7546,17 +7856,7 @@ async function deductStockFromProductionLog(logId){
     return;
   }
   openLote(f.id);
-  const sizeInput = document.getElementById("lote-size");
-  const unitsInput = document.getElementById("lote-units");
-  const codeInput = document.getElementById("bmr-lote-code");
-  const opInput = document.getElementById("bmr-operario");
-  const qaInput = document.getElementById("bmr-verificador");
-  if(sizeInput && log.loteGramos > 0) sizeInput.value = log.loteGramos;
-  if(unitsInput && log.unidades > 0) unitsInput.value = log.unidades;
-  if(codeInput && log.loteCode) codeInput.value = log.loteCode;
-  if(opInput && log.operario) opInput.value = log.operario;
-  if(qaInput && log.verificador) qaInput.value = log.verificador;
-  renderLote({ fromUnitsInput: log.unidades > 0 });
+  applyProductionLogToLoteModal(log, f);
   await descontarStockLote();
 }
 
@@ -7565,6 +7865,7 @@ function deleteProductionLog(logId){
   if(idx < 0) return;
   const log = productionLogs[idx];
   if(!confirm(`¿Eliminar el registro del lote "${log.loteCode}" (${log.formulaNombre}) del historial?\n\nNota: Esto solo borra el registro de la tabla, no revierte descuentos previos de inventario.`)) return;
+  if(deletedMeta?.produccion) deletedMeta.produccion[String(log.id || log.loteCode)] = Date.now();
   productionLogs.splice(idx, 1);
   persistProductionLogs();
   if(typeof window.__forceFirestoreSyncNow === "function") window.__forceFirestoreSyncNow();
@@ -7996,7 +8297,7 @@ async function generarProcedimientoModal(){
   document.getElementById("proc-modal-loading").style.display = "flex";
   document.getElementById("proc-modal-gen-status").textContent = "";
   document.getElementById("proc-modal-gen-btn").disabled = true;
-  const ingText = f.ingredientes.map(i=>`- ${i.nombre} (${i.inci||"—"}) | Fase: ${i.fase||"—"} | ${i.porcentaje}%`).join("\n");
+  const ingText = formatFormulaIngsForAI(f, null);
   try{
     const res = await callGroq(
       [{role:"user", content:`Fórmula: ${f.nombre}\nLote: ${f.loteRef||1000}g\nIngredientes:\n${ingText}\n\nGenera el procedimiento como lista numerada de pasos concretos, uno por línea, sin encabezados.`}],
@@ -8356,6 +8657,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
           categories: cleanForFirestore(categories),
           priceDB: cleanForFirestore(priceDB),
           productionLogs: cleanForFirestore(compactProdLogs),
+          deletedMeta: cleanForFirestore(deletedMeta),
           updatedAt: serverTimestamp()
         });
         lastRemoteFormulaCount = formulas.length;
@@ -8386,6 +8688,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
         categories: cleanForFirestore(categories),
         priceDB: cleanForFirestore(priceDB),
         productionLogs: cleanForFirestore(compactProdLogs),
+        deletedMeta: cleanForFirestore(deletedMeta),
         updatedAt: serverTimestamp()
       });
       lastRemoteFormulaCount = formulas.length;
@@ -8406,120 +8709,162 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
 
   async function loadFromFirestore(uid){
     const ref = doc(db, "users", uid);
-    const snap = await getDoc(ref);
     applyingRemote = true;
-    if(snap.exists()){
-      const data = snap.data();
-      const remoteFormulas = data.formulas || [];
-      const remoteCats = data.categories || [];
-      const remotePriceDB = data.priceDB || {};
+    try{
+      const snap = await getDoc(ref);
+      if(snap.exists()){
+        const data = snap.data();
+        const remoteFormulas = data.formulas || [];
+        const remoteCats = data.categories || [];
+        const remotePriceDB = data.priceDB || {};
+        const remoteDel = data.deletedMeta || {};
 
-      // Smart Merge formulas: nunca destruir fórmulas locales más recientes o no sincronizadas
-      const remoteMap = new Map(remoteFormulas.map(f => [String(f.id), f]));
-      let hadLocalNewer = false;
+        // Fusionar tombstones locales y remotos para evitar que elementos eliminados resuciten desde otro dispositivo
+        const mergeTombstones = (a, b) => {
+          const out = Object.assign({}, b || {}, a || {});
+          Object.keys(out).forEach(k => {
+            out[k] = Math.max(Number((a && a[k]) || 0), Number((b && b[k]) || 0));
+          });
+          return out;
+        };
+        deletedMeta = {
+          formulas: mergeTombstones(deletedMeta?.formulas, remoteDel?.formulas),
+          insumos: mergeTombstones(deletedMeta?.insumos, remoteDel?.insumos),
+          produccion: mergeTombstones(deletedMeta?.produccion, remoteDel?.produccion)
+        };
 
-      formulas.forEach(localF => {
-        if(!localF || !localF.id) return;
-        const remoteF = remoteMap.get(String(localF.id));
-        if(!remoteF){
-          remoteMap.set(String(localF.id), localF);
-          hadLocalNewer = true;
-        } else {
+        // Smart Merge formulas respetando tombstones
+        const remoteMap = new Map();
+        remoteFormulas.forEach(rf => {
+          if(!rf || !rf.id) return;
+          const delTs = deletedMeta.formulas[String(rf.id)] || 0;
+          const rTs = rf.tsUpdated || rf.ts || 0;
+          if(delTs > rTs) return;
+          remoteMap.set(String(rf.id), rf);
+        });
+        let hadLocalNewer = false;
+
+        formulas.forEach(localF => {
+          if(!localF || !localF.id) return;
+          const delTs = deletedMeta.formulas[String(localF.id)] || 0;
           const localTs = localF.tsUpdated || localF.ts || 0;
-          const remoteTs = remoteF.tsUpdated || remoteF.ts || 0;
-          if(localTs > remoteTs){
+          if(delTs > localTs) return;
+          const remoteF = remoteMap.get(String(localF.id));
+          if(!remoteF){
             remoteMap.set(String(localF.id), localF);
             hadLocalNewer = true;
+          } else {
+            const remoteTs = remoteF.tsUpdated || remoteF.ts || 0;
+            if(localTs > remoteTs){
+              remoteMap.set(String(localF.id), localF);
+              hadLocalNewer = true;
+            }
           }
-        }
-      });
+        });
 
-      formulas = Array.from(remoteMap.values());
-      categories = remoteCats.length ? remoteCats : categories;
-      
-      // Smart Merge priceDB: nunca destruir insumos locales de catálogo o más recientes
-      let hadLocalNewerPrice = false;
-      const mergedPriceDB = Object.assign({}, remotePriceDB);
-      Object.entries(priceDB).forEach(([k, localP]) => {
-        if(!localP || typeof localP !== "object") return;
-        const remoteP = mergedPriceDB[k];
-        if(!remoteP){
-          mergedPriceDB[k] = localP;
-          hadLocalNewerPrice = true;
-        } else {
+        formulas = Array.from(remoteMap.values());
+        categories = remoteCats.length ? remoteCats : categories;
+        
+        // Smart Merge priceDB respetando tombstones
+        let hadLocalNewerPrice = false;
+        const mergedPriceDB = {};
+        Object.entries(remotePriceDB).forEach(([k, rp]) => {
+          if(!rp || typeof rp !== "object") return;
+          const delTs = deletedMeta.insumos[k] || 0;
+          if(delTs > (rp.ts || 0)) return;
+          mergedPriceDB[k] = rp;
+        });
+        Object.entries(priceDB).forEach(([k, localP]) => {
+          if(!localP || typeof localP !== "object") return;
+          const delTs = deletedMeta.insumos[k] || 0;
           const localTs = localP.ts || 0;
-          const remoteTs = remoteP.ts || 0;
-          if(localTs >= remoteTs || localP._isCatalog){
-            mergedPriceDB[k] = Object.assign({}, remoteP, localP);
-            if(localTs > remoteTs) hadLocalNewerPrice = true;
+          if(delTs > localTs) return;
+          const remoteP = mergedPriceDB[k];
+          if(!remoteP){
+            mergedPriceDB[k] = localP;
+            hadLocalNewerPrice = true;
+          } else {
+            const remoteTs = remoteP.ts || 0;
+            if(localTs >= remoteTs || localP._isCatalog){
+              mergedPriceDB[k] = Object.assign({}, remoteP, localP);
+              if(localTs > remoteTs) hadLocalNewerPrice = true;
+            }
           }
-        }
-      });
-      priceDB = mergedPriceDB;
-      repairGhostAliases(priceDB);
+        });
+        priceDB = mergedPriceDB;
+        repairGhostAliases(priceDB);
 
-      // Smart Merge productionLogs: conservar lotes locales y remotos más recientes
-      const remoteProdLogs = Array.isArray(data.productionLogs) ? data.productionLogs : [];
-      let hadLocalNewerProd = false;
-      const prodMap = new Map();
-      remoteProdLogs.forEach(rl => {
-        if(rl && (rl.id || rl.loteCode)){
-          prodMap.set(String(rl.id || rl.loteCode), rl);
-        }
-      });
-      (productionLogs || []).forEach(ll => {
-        if(!ll || (!ll.id && !ll.loteCode)) return;
-        const key = String(ll.id || ll.loteCode);
-        const rl = prodMap.get(key) || Array.from(prodMap.values()).find(x => String(x.loteCode || "").toUpperCase() === String(ll.loteCode || "").toUpperCase() && String(x.formulaId) === String(ll.formulaId));
-        if(!rl){
-          prodMap.set(key, ll);
-          hadLocalNewerProd = true;
-        } else {
+        // Smart Merge productionLogs respetando tombstones
+        const remoteProdLogs = Array.isArray(data.productionLogs) ? data.productionLogs : [];
+        let hadLocalNewerProd = false;
+        const prodMap = new Map();
+        remoteProdLogs.forEach(rl => {
+          if(!rl || (!rl.id && !rl.loteCode)) return;
+          const k = String(rl.id || rl.loteCode);
+          const delTs = deletedMeta.produccion[k] || 0;
+          if(delTs > (rl.tsUpdated || rl.ts || 0)) return;
+          prodMap.set(k, rl);
+        });
+        (productionLogs || []).forEach(ll => {
+          if(!ll || (!ll.id && !ll.loteCode)) return;
+          const key = String(ll.id || ll.loteCode);
           const lTs = ll.tsUpdated || ll.ts || 0;
-          const rTs = rl.tsUpdated || rl.ts || 0;
-          const merged = lTs >= rTs ? Object.assign({}, rl, ll) : Object.assign({}, ll, rl);
-          if(ll.bmrHtmlSnapshot && !merged.bmrHtmlSnapshot) merged.bmrHtmlSnapshot = ll.bmrHtmlSnapshot;
-          prodMap.set(String(merged.id || merged.loteCode), merged);
-          if(lTs > rTs) hadLocalNewerProd = true;
+          if((deletedMeta.produccion[key] || 0) > lTs) return;
+          const rl = prodMap.get(key) || Array.from(prodMap.values()).find(x => String(x.loteCode || "").toUpperCase() === String(ll.loteCode || "").toUpperCase() && String(x.formulaId) === String(ll.formulaId));
+          if(!rl){
+            prodMap.set(key, ll);
+            hadLocalNewerProd = true;
+          } else {
+            const rTs = rl.tsUpdated || rl.ts || 0;
+            const merged = lTs >= rTs ? Object.assign({}, rl, ll) : Object.assign({}, ll, rl);
+            if(ll.bmrHtmlSnapshot && !merged.bmrHtmlSnapshot) merged.bmrHtmlSnapshot = ll.bmrHtmlSnapshot;
+            prodMap.set(String(merged.id || merged.loteCode), merged);
+            if(lTs > rTs) hadLocalNewerProd = true;
+          }
+        });
+        productionLogs = Array.from(prodMap.values());
+
+        lastRemoteFormulaCount = formulas.length;
+
+        if(hadLocalNewer || hadLocalNewerPrice || hadLocalNewerProd){
+          console.log("Preservados datos locales más recientes tras refresco. Sincronizando con la nube...");
+          scheduleFirestoreSync();
         }
-      });
-      productionLogs = Array.from(prodMap.values());
-
-      lastRemoteFormulaCount = formulas.length;
-
-      if(hadLocalNewer || hadLocalNewerPrice || hadLocalNewerProd){
-        console.log("Preservados datos locales más recientes tras refresco. Sincronizando con la nube...");
-        scheduleFirestoreSync();
+      } else {
+        repairGhostAliases(priceDB);
+        const compactProdLogs = (productionLogs || []).map(l => {
+          const copy = Object.assign({}, l);
+          delete copy.bmrHtmlSnapshot;
+          return copy;
+        });
+        await setDoc(ref, {
+          formulas: cleanForFirestore(formulas),
+          categories: cleanForFirestore(categories),
+          priceDB: cleanForFirestore(priceDB),
+          productionLogs: cleanForFirestore(compactProdLogs),
+          deletedMeta: cleanForFirestore(deletedMeta),
+          updatedAt: serverTimestamp()
+        });
+        lastRemoteFormulaCount = formulas.length;
       }
-    } else {
-      repairGhostAliases(priceDB);
-      const compactProdLogs = (productionLogs || []).map(l => {
-        const copy = Object.assign({}, l);
-        delete copy.bmrHtmlSnapshot;
-        return copy;
-      });
-      await setDoc(ref, {
-        formulas: cleanForFirestore(formulas),
-        categories: cleanForFirestore(categories),
-        priceDB: cleanForFirestore(priceDB),
-        productionLogs: cleanForFirestore(compactProdLogs),
-        updatedAt: serverTimestamp()
-      });
-      lastRemoteFormulaCount = formulas.length;
+      persist();      // refresca localStorage (cache offline) + stats + sidebar
+      persistPriceDB();
+      persistProductionLogs();
+      if(typeof renderCards === "function") renderCards();
+      if(typeof populateProductionFilters === "function") populateProductionFilters();
+      if(typeof renderProductionLogs === "function") renderProductionLogs();
+      if(typeof refreshAutocompleteLists === "function") refreshAutocompleteLists();
+      setSaveStatus(`Sincronizado ✓ (${formulas.length} fórmulas)`, "ok");
+      // Recordatorio de respaldo periódico (sin descarga automática forzada)
+      if(typeof checkBackupReminder === "function") checkBackupReminder();
+      if(typeof showAiGreetingToast === "function") showAiGreetingToast();
+      if(typeof handleHashRoute === "function") handleHashRoute();
+    }catch(err){
+      console.error("Error cargando datos desde Firestore:", err);
+      setSaveStatus("Error al cargar nube (modo local) ⚠", "err");
+    }finally{
+      applyingRemote = false;
     }
-    persist();      // refresca localStorage (cache offline) + stats + sidebar
-    persistPriceDB();
-    persistProductionLogs();
-    if(typeof renderCards === "function") renderCards();
-    if(typeof populateProductionFilters === "function") populateProductionFilters();
-    if(typeof renderProductionLogs === "function") renderProductionLogs();
-    if(typeof refreshAutocompleteLists === "function") refreshAutocompleteLists();
-    setSaveStatus(`Sincronizado ✓ (${formulas.length} fórmulas)`, "ok");
-    // Recordatorio de respaldo periódico (sin descarga automática forzada)
-    if(typeof checkBackupReminder === "function") checkBackupReminder();
-    if(typeof showAiGreetingToast === "function") showAiGreetingToast();
-    if(typeof handleHashRoute === "function") handleHashRoute();
-    applyingRemote = false;
   }
 
   const overlay     = document.getElementById("auth-overlay");
