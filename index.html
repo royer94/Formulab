@@ -4692,11 +4692,11 @@ function renderCards(){
   const sortBy = document.getElementById("sort-by")?.value||"fecha";
   let list=[...formulas];
   if(activeFilter!=="all") list=list.filter(f=>f.categoriaId===activeFilter);
-  if(q) list=list.filter(f=>f.nombre.toLowerCase().includes(q)||(f.descripcion||"").toLowerCase().includes(q)||(categories.find(c=>c.id===f.categoriaId)?.nombre||"").toLowerCase().includes(q)||f.ingredientes.some(i=>(i.nombre||"").toLowerCase().includes(q)||(i.inci||"").toLowerCase().includes(q)||(i.proveedor||"").toLowerCase().includes(q)));
+  if(q) list=list.filter(f=>(f.nombre||"").toLowerCase().includes(q)||(f.descripcion||"").toLowerCase().includes(q)||(categories.find(c=>c.id===f.categoriaId)?.nombre||"").toLowerCase().includes(q)||(f.ingredientes||[]).some(i=>(i.nombre||"").toLowerCase().includes(q)||(i.inci||"").toLowerCase().includes(q)||(i.proveedor||"").toLowerCase().includes(q)));
   if(status) list=list.filter(f=>(f.status||"borrador")===status);
-  if(sortBy==="nombre") list.sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  if(sortBy==="nombre") list.sort((a,b)=>(a.nombre||"").localeCompare(b.nombre||""));
   else if(sortBy==="costo") list.sort((a,b)=>(a.costoPer100||0)-(b.costoPer100||0));
-  else list.sort((a,b)=>b.ts-a.ts);
+  else list.sort((a,b)=>(b.ts||0)-(a.ts||0));
 
   const grid=document.getElementById("formula-grid");
   const empty=document.getElementById("empty-state");
@@ -4707,10 +4707,11 @@ function renderCards(){
   }
   empty.style.display="none";
   grid.innerHTML=list.map(f=>{
-    const total=f.ingredientes.reduce((s,i)=>s+(parseFloat(i.porcentaje)||0),0);
+    const ings = Array.isArray(f.ingredientes) ? f.ingredientes : [];
+    const total=ings.reduce((s,i)=>s+(parseFloat(i.porcentaje)||0),0);
     const pctCls=Math.abs(total-100)<0.05?"pct-ok":total>100?"pct-over":"pct-warn";
-    const tags=f.ingredientes.slice(0,4).map(i=>`<span class="ing-tag" title="${esc(i.inci)}">${esc(i.nombre||i.inci||"—")}</span>`).join("");
-    const more=f.ingredientes.length>4?`<span class="ing-tag more">+${f.ingredientes.length-4}</span>`:"";
+    const tags=ings.slice(0,4).map(i=>`<span class="ing-tag" title="${esc(i.inci)}">${esc(i.nombre||i.inci||"—")}</span>`).join("");
+    const more=ings.length>4?`<span class="ing-tag more">+${ings.length-4}</span>`:"";
     const cat=categories.find(c=>c.id===f.categoriaId);
     const catPill=cat?`<span class="cat-pill" style="border-color:${cat.color};color:${cat.color}">${cat.emoji||"🗂️"} ${esc(cat.nombre)}</span>`:"";
     const sCls=`s-${f.status||"borrador"}`;
@@ -4743,7 +4744,7 @@ function renderCards(){
       ${costLine}
       <div class="ing-tags">${tags}${more}</div>
       <div class="card-footer">
-        <span>${f.ingredientes.length} ingredientes</span>
+        <span>${ings.length} ingredientes</span>
         <span class="${pctCls}">${total.toFixed(2)}%</span>
       </div>
       <div class="card-actions">
@@ -5991,8 +5992,8 @@ async function saveFormula(){
   showView("home");
   if(window.__forceFirestoreSyncNow){
     const synced = await window.__forceFirestoreSyncNow();
-    if(synced === false){
-      alert("⚠ La fórmula se guardó localmente en este navegador, pero no se pudo sincronizar con la nube.\n\nDetalle: " + (window.__lastFirestoreSyncError || "Sin conexión o tamaño excedido."));
+    if(synced === false && window.__lastFirestoreSyncError){
+      alert("⚠ La fórmula se guardó localmente en este navegador, pero no se pudo sincronizar con la nube.\n\nDetalle: " + window.__lastFirestoreSyncError);
     }
   }
 }
@@ -8771,19 +8772,73 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
   }
 
   function buildCloudPayload(){
-    const compactProdLogs = (productionLogs || []).map(l => {
+    // Omitir alias duplicados (_isAlias) en la nube porque el cliente los resuelve y repara al cargar (~40% menos tamaño en priceDB)
+    const compactPriceDB = {};
+    Object.entries(priceDB || {}).forEach(([k, p]) => {
+      if(p && typeof p === "object" && !p._isAlias){
+        compactPriceDB[k] = p;
+      }
+    });
+
+    let compactFormulas = formulas || [];
+    let compactProdLogs = (productionLogs || []).map(l => {
       const copy = Object.assign({}, l);
       delete copy.bmrHtmlSnapshot; // Mantener documento Firestore ligero; el PDF se reimprime desde localStorage o regenera al instante
       return copy;
     });
-    return {
-      formulas: cleanForFirestore(formulas),
+
+    let baseObj = {
+      formulas: cleanForFirestore(compactFormulas),
       categories: cleanForFirestore(categories),
-      priceDB: cleanForFirestore(priceDB),
+      priceDB: cleanForFirestore(compactPriceDB),
       productionLogs: cleanForFirestore(compactProdLogs),
-      deletedMeta: cleanForFirestore(deletedMeta),
-      updatedAt: serverTimestamp()
+      deletedMeta: cleanForFirestore(deletedMeta)
     };
+
+    // Si el documento se acerca al límite de 1 MiB de Firestore, compactar historiales antiguos manteniendo datos activos intactos
+    const byteLen = (o) => new TextEncoder().encode(JSON.stringify(o)).length;
+    if(byteLen(baseObj) > 880000){
+      compactProdLogs = compactProdLogs.map((l, idx) => {
+        if(idx >= 40 && Array.isArray(l.consumedItems) && l.consumedItems.length > 0){
+          const c = Object.assign({}, l);
+          delete c.consumedItems;
+          return c;
+        }
+        return l;
+      });
+      compactFormulas = compactFormulas.map(f => {
+        if(Array.isArray(f.versionHistory) && f.versionHistory.length > 5){
+          return Object.assign({}, f, { versionHistory: f.versionHistory.slice(-5) });
+        }
+        return f;
+      });
+      baseObj = {
+        formulas: cleanForFirestore(compactFormulas),
+        categories: cleanForFirestore(categories),
+        priceDB: cleanForFirestore(compactPriceDB),
+        productionLogs: cleanForFirestore(compactProdLogs),
+        deletedMeta: cleanForFirestore(deletedMeta)
+      };
+    }
+
+    const sizeKB = Math.round(byteLen(baseObj) / 1024);
+    window.__lastCloudPayloadKB = sizeKB;
+    return Object.assign(baseObj, { updatedAt: serverTimestamp() });
+  }
+
+  async function writeCloudPayload(user){
+    const payload = buildCloudPayload();
+    await setDoc(doc(db, "users", user.uid), payload);
+    window.__lastFirestoreSyncError = "";
+    lastRemoteFormulaCount = formulas.length;
+    const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
+    setSaveStatus(`Guardado ✓ ${hora} (${window.__lastCloudPayloadKB || 0} KB)`, "ok");
+  }
+
+  function formatSyncError(err){
+    const code = err?.code ? `[${err.code}] ` : "";
+    const kb = window.__lastCloudPayloadKB ? ` · Payload: ${window.__lastCloudPayloadKB} KB` : "";
+    return `${code}${err?.message || String(err)}${kb}`;
   }
 
   function scheduleFirestoreSync(){
@@ -8800,14 +8855,10 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
     syncTimer = setTimeout(async () => {
       syncTimer = null;
       try{
-        await setDoc(doc(db, "users", user.uid), buildCloudPayload());
-        window.__lastFirestoreSyncError = "";
-        lastRemoteFormulaCount = formulas.length;
-        const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
-        setSaveStatus(`Guardado ✓ ${hora}`, "ok");
+        await writeCloudPayload(user);
       }catch(err){
         console.error("Error guardando en Firestore:", err);
-        window.__lastFirestoreSyncError = err?.message || String(err);
+        window.__lastFirestoreSyncError = formatSyncError(err);
         setSaveStatus("Error al guardar ⚠", "err");
       }
     }, 1200);
@@ -8817,20 +8868,19 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
   // Guardado inmediato, sin espera de 1.2s — para acciones deliberadas (guardar, duplicar, unificar, eliminar)
   async function forceFirestoreSyncNow(){
     const user = auth.currentUser;
-    if(!user) return false;
+    if(!user){
+      window.__lastFirestoreSyncError = "";
+      return null;
+    }
     clearTimeout(syncTimer);
     syncTimer = null;
     setSaveStatus("Guardando…", "");
     try{
-      await setDoc(doc(db, "users", user.uid), buildCloudPayload());
-      window.__lastFirestoreSyncError = "";
-      lastRemoteFormulaCount = formulas.length;
-      const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
-      setSaveStatus(`Guardado ✓ ${hora}`, "ok");
+      await writeCloudPayload(user);
       return true;
     }catch(err){
       console.error("Error guardando en Firestore:", err);
-      window.__lastFirestoreSyncError = err?.message || String(err);
+      window.__lastFirestoreSyncError = formatSyncError(err);
       setSaveStatus("Error al guardar ⚠", "err");
       return false;
     }
