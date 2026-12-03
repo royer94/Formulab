@@ -2232,14 +2232,14 @@ function buildIngredientsIndex(){
     }
   });
 
-  // 2. Escanear todas las fórmulas para registrar fórmulas donde se usan y actualizar datos
+  // 2. Escanear todas las fórmulas para vincular en qué fórmulas se usa cada insumo oficial del catálogo
+  // (Sin crear insumos nuevos automáticamente cuando solo se escribe un ingrediente en una fórmula)
   [...formulas].sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(f=>{
     (f.ingredientes||[]).forEach(i=>{
       const kNom = priceKey(i.nombre);
       const kInci = priceKey(i.inci);
       const cInci = cleanInciKey(i.inci);
 
-      // Resolución canónica inteligente: busca primero por nombre comercial, luego por INCI mapeado, luego por INCI limpio, luego por coincidencia difusa, luego por alias
       let matchKey = (kNom && idx[kNom]) ? kNom : null;
       if(!matchKey && kInci && inciToCanonKey.has(kInci)){
         matchKey = inciToCanonKey.get(kInci);
@@ -2251,7 +2251,6 @@ function buildIngredientsIndex(){
         const found = Object.entries(idx).find(([_, r]) => r.inci && (priceKey(r.inci) === kInci || cleanInciKey(r.inci) === cInci));
         if(found) matchKey = found[0];
       }
-      // Coincidencia difusa de nombre contra insumos oficiales existentes
       if(!matchKey && kNom && kNom.length > 3){
         const foundFuzzy = Object.entries(idx).find(([_, r]) => {
           const rNom = priceKey(r.nombre);
@@ -2266,74 +2265,28 @@ function buildIngredientsIndex(){
         }
       }
 
-      const key = matchKey || kNom || kInci;
-      if(!key) return;
-
-      if(!idx[key]){
-        idx[key] = {
-          sku: generateSKU(i.nombre||i.inci, i.fase),
-          nombre: (i.nombre||i.inci).trim(),
-          inci: i.inci || "",
-          fase: i.fase || "",
-          proveedores: new Set(),
-          precio: null,
-          unidad: "g",
-          densidadMP: null,
-          stock: 0,
-          stockMin: 0,
-          unidadStock: i.unidadCosto || "g",
-          ts: 0,
-          formulas: new Set(),
-          _isFormulaOnly: true
-        };
-        if(i.inci){
-          inciToCanonKey.set(priceKey(i.inci), key);
-          const ci = cleanInciKey(i.inci);
-          if(ci) inciToCanonKey.set(ci, key);
-        }
-      }
-      const e = idx[key];
+      if(!matchKey || !idx[matchKey]) return;
+      const e = idx[matchKey];
       if(i.proveedor && i.proveedor.trim()) e.proveedores.add(i.proveedor.trim());
-      if((f.ts||0) >= e.ts){
-        if(i.inci && !e.inci) e.inci = i.inci;
-        if(i.fase && !e.fase) e.fase = i.fase;
-        if(i.precio !== undefined && i.precio !== null && i.precio !== ""){
-          e.precio = parseFloat(i.precio);
-          e.unidad = i.unidadCosto || "g";
-        }
-        if(i.densidadMP !== undefined && i.densidadMP !== null && i.densidadMP !== ""){
-          e.densidadMP = parseFloat(i.densidadMP);
-        }
-        e.ts = f.ts || 0;
+      if(i.inci && !e.inci) e.inci = i.inci;
+      if(i.fase && !e.fase) e.fase = i.fase;
+      if(e.precio === null && i.precio !== undefined && i.precio !== null && i.precio !== ""){
+        e.precio = parseFloat(i.precio);
+        e.unidad = i.unidadCosto || "g";
+      }
+      if(!e.densidadMP && i.densidadMP !== undefined && i.densidadMP !== null && i.densidadMP !== ""){
+        e.densidadMP = parseFloat(i.densidadMP);
       }
       if(f.nombre) e.formulas.add(f.nombre);
     });
 
-    // Escanear componentes de empaque en las presentaciones de la fórmula
+    // Escanear componentes de empaque en las presentaciones de la fórmula que existan en catálogo
     (f.presentaciones || []).forEach(pres => {
       ['envase', 'tapa', 'etiqueta', 'caja'].forEach(comp => {
         const compName = (pres[comp] || "").trim();
         if(!compName) return;
-        const kComp = resolveCanonicalInsumoKey(compName, "", idx) || priceKey(compName);
-        if(!kComp) return;
-        if(!idx[kComp]){
-          idx[kComp] = {
-            sku: generateSKU(compName, "", "u"),
-            nombre: compName,
-            inci: "",
-            fase: "Empaque",
-            proveedores: new Set(),
-            precio: null,
-            unidad: "u",
-            densidadMP: null,
-            stock: 0,
-            stockMin: 0,
-            unidadStock: "u",
-            ts: 0,
-            formulas: new Set(),
-            _isFormulaOnly: true
-          };
-        }
+        const kComp = resolveCanonicalInsumoKey(compName, "", idx);
+        if(!kComp || !idx[kComp]) return;
         if(f.nombre) idx[kComp].formulas.add(f.nombre);
       });
     });
@@ -3355,10 +3308,10 @@ async function depurarInsumosFantasma(silent = false){
     const isCatalog = Boolean(p._isCatalog || p.esOficial);
     const hasPrice = (p.precio !== null && p.precio !== undefined && parseFloat(p.precio) > 0);
     const hasStock = (p.stock !== undefined && p.stock !== null && parseFloat(p.stock) > 0);
+    const hasStockMin = (p.stockMin !== undefined && p.stockMin !== null && parseFloat(p.stockMin) > 0);
     const isPackaging = (p.unidad === 'u' || p.unidadCosto === 'u' || p.unidadStock === 'u' || (p.sku && p.sku.startsWith("EMP-")));
-    const hasRealSku = (p.sku && !p.sku.startsWith("MP-X"));
 
-    if(isCatalog || hasPrice || hasStock || isPackaging || hasRealSku || (p.nombre && p.nombre.trim())){
+    if(isCatalog || hasPrice || hasStock || hasStockMin || isPackaging){
       canonMap.set(k, p);
       if(p.nombre) canonByName.set(priceKey(p.nombre), { key: k, item: p });
       if(p.inci){
@@ -3369,11 +3322,11 @@ async function depurarInsumosFantasma(silent = false){
     }
   });
 
-  // Si no hubiera insumos con SKU oficial, tomar todos los que tengan stock > 0 o precio fijado
+  // Si no hubiera insumos con marca oficial/precio/stock, tomar los existentes que tengan nombre
   if(canonMap.size === 0){
     Object.entries(priceDB).forEach(([k, p]) => {
       if(!p || typeof p !== "object" || p._isAlias) return;
-      if(parseFloat(p.stock) > 0 || (p.precio !== null && p.precio !== undefined) || (p.nombre && p.nombre.trim())){
+      if(parseFloat(p.stock) > 0 || (p.precio !== null && p.precio !== undefined && parseFloat(p.precio) > 0)){
         canonMap.set(k, p);
         if(p.nombre) canonByName.set(priceKey(p.nombre), { key: k, item: p });
         if(p.inci) canonByInci.set(cleanInciKey(p.inci), { key: k, item: p });
@@ -3384,6 +3337,7 @@ async function depurarInsumosFantasma(silent = false){
   let unificados = 0;
   let formulasActualizadas = 0;
   let purgados = 0;
+  const nowDelTs = Date.now();
 
   // 2. Procesar entradas de priceDB que no sean canónicas y tengan stock <= 0 (los candidatos a fantasma/agotado residual)
   Object.keys(priceDB).forEach(k => {
@@ -3413,8 +3367,9 @@ async function depurarInsumosFantasma(silent = false){
       formulasActualizadas += count;
       // Transferir stock remanente si existiera
       mergeStockIntoCanonical(k, p, match.key, match.item);
-      // Eliminar el duplicado fantasma
+      // Eliminar el duplicado fantasma y registrar tombstone
       delete priceDB[k];
+      if(deletedMeta?.insumos) deletedMeta.insumos[k] = nowDelTs;
       unificados++;
     } else {
       // Verificar si está en uso en ingredientes O en empaques de presentaciones
@@ -3433,10 +3388,12 @@ async function depurarInsumosFantasma(silent = false){
       const isCatalog = Boolean(p._isCatalog || p.esOficial);
       const hasPrice = (p.precio !== null && p.precio !== undefined && parseFloat(p.precio) > 0);
       const hasStock = (p.stock !== undefined && p.stock !== null && parseFloat(p.stock) > 0);
+      const hasStockMin = (p.stockMin !== undefined && p.stockMin !== null && parseFloat(p.stockMin) > 0);
       const isPackaging = (p.unidad === 'u' || p.unidadCosto === 'u' || p.unidadStock === 'u' || (p.sku && p.sku.startsWith("EMP-")));
 
-      if(!isCatalog && !p.nombre && countEnUso === 0 && (!p.sku || p.sku.startsWith("MP-X"))){
+      if(!isCatalog && !hasPrice && !hasStock && !hasStockMin && !isPackaging && countEnUso === 0){
         delete priceDB[k];
+        if(deletedMeta?.insumos) deletedMeta.insumos[k] = nowDelTs;
         purgados++;
       }
     }
@@ -4139,7 +4096,7 @@ async function processERPInsumosImport(rawList, sourceName){
 
       rememberPrice(
         finalNombre, finalInci, finalPrecio, finalUnidad, finalDens,
-        finalProv, finalFase, finalSku, finalStock, finalStockMin, finalUStock
+        finalProv, finalFase, finalSku, finalStock, finalStockMin, finalUStock, true
       );
       if(finalPrecio !== null && finalPrecio !== undefined && !isNaN(parseFloat(finalPrecio))){
         propagateIngredientPriceToFormulas(k, finalPrecio, finalUnidad, finalDens, finalInci, finalNombre);
@@ -4155,7 +4112,7 @@ async function processERPInsumosImport(rawList, sourceName){
 
       rememberPrice(
         finalNombre, inci, precio, unidadCosto, densidad,
-        prov, fase, finalSku, finalStock, finalStockMin, unidadStock
+        prov, fase, finalSku, finalStock, finalStockMin, unidadStock, true
       );
       if(precio !== null && precio !== undefined && !isNaN(parseFloat(precio))){
         propagateIngredientPriceToFormulas(finalNombre, precio, unidadCosto, densidad, inci, finalNombre);
@@ -4286,23 +4243,9 @@ function switchReconcileTab(tab){
 
 function refreshAutocompleteLists(){
   const nombres = new Set(), proveedores = new Set(), empaques = new Set();
-  formulas.forEach(f=>{
-    (f.ingredientes||[]).forEach(i=>{
-      if(i.nombre && i.nombre.trim()) nombres.add(i.nombre.trim());
-      if(i.proveedor && i.proveedor.trim()) proveedores.add(i.proveedor.trim());
-    });
-    (f.presentaciones||[]).forEach(p=>{
-      ['envase', 'tapa', 'etiqueta', 'caja'].forEach(comp => {
-        if(p[comp] && p[comp].trim()){
-          const val = p[comp].trim();
-          nombres.add(val);
-          empaques.add(val);
-        }
-      });
-    });
-  });
   Object.values(priceDB).forEach(p=>{
-    if(p && p.nombre && p.nombre.trim()){
+    if(!p || typeof p !== "object" || p._isAlias) return;
+    if(p.nombre && p.nombre.trim()){
       const nom = p.nombre.trim();
       nombres.add(nom);
       const isPkgUnit = (p.unidad === 'u' || p.unidadCosto === 'u' || p.unidadStock === 'u');
@@ -4314,8 +4257,13 @@ function refreshAutocompleteLists(){
         empaques.add(nom);
       }
     }
-    if(p && p.proveedor && p.proveedor.trim()) proveedores.add(p.proveedor.trim());
-    if(p && Array.isArray(p.proveedores)) p.proveedores.forEach(pr => { if(pr && pr.trim()) proveedores.add(pr.trim()); });
+    if(p.proveedor && p.proveedor.trim()) proveedores.add(p.proveedor.trim());
+    if(Array.isArray(p.proveedores)) p.proveedores.forEach(pr => { if(pr && pr.trim()) proveedores.add(pr.trim()); });
+  });
+  formulas.forEach(f=>{
+    (f.ingredientes||[]).forEach(i=>{
+      if(i.proveedor && i.proveedor.trim()) proveedores.add(i.proveedor.trim());
+    });
   });
   const dlN = document.getElementById("dl-ing-nombres");
   const dlP = document.getElementById("dl-proveedores");
@@ -5240,15 +5188,6 @@ async function autoFetchInciForRow(tr, nombre){
     }
     updatePct();
     updateCosts();
-    rememberPrice(
-      inputs[0]?.value.trim() || nombre,
-      inciInput?.value,
-      inputs[4]?.value,
-      sels[1]?.value || "g",
-      densInput?.value,
-      inputs[2]?.value,
-      faseSel?.value
-    );
   };
 
   if(__inciAutoCache[kName]){
@@ -5385,18 +5324,7 @@ function autofillPrice(tr, opts = {}){
     autoFetchInciForRow(tr, nombre);
   }
 
-  // No contaminar priceDB durante la escritura parcial ni al abrir el editor
-  if(!opts.skipRemember && source !== "name-input" && source !== "init" && inputs[0]?.value.trim()){
-    rememberPrice(
-      inputs[0].value.trim(),
-      inciInput?.value,
-      precioInput?.value,
-      unidadSel?.value || "g",
-      densInput?.value,
-      provInput?.value,
-      faseSel?.value
-    );
-  }
+  // No crear ni modificar insumos en priceDB al editar ingredientes dentro de una fórmula
   updateCosts();
 }
 
@@ -5966,13 +5894,6 @@ async function saveFormula(){
     formulas.unshift(f);
   }
   
-  // Registrar de forma garantizada todos los insumos en el Catálogo de Insumos con resolución canónica
-  (f.ingredientes || []).forEach(i => {
-    if(i.nombre || i.inci){
-      rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase, undefined, undefined, undefined, undefined, false, { skipPersist: true });
-    }
-  });
-  
   // Si algún filtro activo en Home ocultaría la fórmula recién guardada (ej. copia en 'borrador'), limpiarlo para mostrarla
   const filterStatusEl = document.getElementById("filter-status");
   if(filterStatusEl && filterStatusEl.value && filterStatusEl.value !== (f.status || "borrador")){
@@ -5986,7 +5907,6 @@ async function saveFormula(){
     setFilter("all");
   }
 
-  persistPriceDB();
   persist();
   editingId = null;
   showView("home");
@@ -6029,10 +5949,6 @@ function autosaveFormula(){
     formulas.unshift(f);
     editingId = f.id;
   }
-  (f.ingredientes||[]).forEach(i=>{
-    if(i.nombre || i.inci) rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase, undefined, undefined, undefined, undefined, false, { skipPersist: true });
-  });
-  persistPriceDB();
   persist();
   if(ind){
     const hora=new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
@@ -7035,11 +6951,8 @@ function handleImport(e){
         validFormulas.forEach(f => {
           const exIdx = formulas.findIndex(x => String(x.id) === String(f.id));
           if(exIdx >= 0) formulas[exIdx] = f; else formulas.unshift(f);
-          (f.ingredientes||[]).forEach(i => {
-            if(i.nombre || i.inci) rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase);
-          });
         });
-        persist(); persistPriceDB(); renderCards();
+        persist(); renderCards();
         if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
         alert(`✓ Se importaron ${validFormulas.length} fórmula(s) correctamente.`);
         return;
@@ -7065,13 +6978,7 @@ function handleImport(e){
         } else {
           formulas.unshift(f);
         }
-        (f.ingredientes||[]).forEach(i => {
-          if(i.nombre || i.inci){
-            rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase);
-          }
-        });
         persist();
-        persistPriceDB();
         renderCards();
         if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
         alert(`✓ Fórmula "${f.nombre}" importada con éxito.`);
@@ -7094,12 +7001,7 @@ function handleImport(e){
           } else {
             formulas.unshift(f);
           }
-          (f.ingredientes||[]).forEach(i => {
-            if(i.nombre || i.inci){
-              rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase);
-            }
-          });
-          persist(); persistPriceDB(); renderCards();
+          persist(); renderCards();
           if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
           alert(`✓ Fórmula "${f.nombre}" importada con éxito.`);
           return;
