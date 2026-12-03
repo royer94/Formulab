@@ -470,7 +470,7 @@ select.input{cursor:pointer;appearance:none;
   <nav>
     <div class="nav-section">Biblioteca</div>
     <button class="nav-item active" data-view="home" onclick="showView('home');setFilter('all')">🧪 Todas las fórmulas</button>
-    <button class="nav-item" data-view="editor" onclick="showView('editor')">➕ Nueva fórmula</button>
+    <button class="nav-item" data-view="editor" onclick="newFormula()">➕ Nueva fórmula</button>
     <div class="nav-section">Categorías</div>
     <div class="nav-cats" id="nav-cats"></div>
     <button class="nav-item" data-view="categories" onclick="showView('categories')">🗂️ Gestionar categorías</button>
@@ -612,7 +612,7 @@ select.input{cursor:pointer;appearance:none;
       <text x="72" y="85" font-size="12" opacity=".4">✦</text>
     </svg>
     <p id="empty-msg">Aún no tienes fórmulas.</p>
-    <button class="btn btn-primary" onclick="showView('editor')">+ Nueva fórmula</button>
+    <button class="btn btn-primary" onclick="newFormula()">+ Nueva fórmula</button>
   </div>
 </div>
 
@@ -808,7 +808,7 @@ select.input{cursor:pointer;appearance:none;
     <div id="inci-display-panel" style="display:none">
       <div class="section-label" style="margin-bottom:8px">
         <span>Lista INCI (mayor → menor concentración)</span>
-        <button class="btn btn-ghost" style="font-size:11px;padding:3px 8px" onclick="copyInci()">Copiar</button>
+        <button class="btn btn-ghost" style="font-size:11px;padding:3px 8px" onclick="copyInci(this)">Copiar</button>
       </div>
       <div id="inci-panel-text" class="inci-panel-box"></div>
     </div>
@@ -1059,7 +1059,6 @@ select.input{cursor:pointer;appearance:none;
     <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-ghost" onclick="exportAll()">↓ Exportar todo (JSON)</button>
       <button class="btn btn-ghost" onclick="importFormulas()">↑ Importar (JSON)</button>
-      <input type="file" id="import-file" accept=".json" style="display:none" onchange="handleImport(event)">
     </div>
   </div>
 
@@ -1967,10 +1966,11 @@ let formulas       = load("cosmolab_v4") || [];
 let categories     = load("cosmolab_cats") || [];
 let priceDB        = load("cosmolab_precios") || {};
 let productionLogs = load("cosmolab_produccion") || [];
-let deletedMeta    = load("cosmolab_deleted") || { formulas: {}, insumos: {}, produccion: {} };
+let deletedMeta    = load("cosmolab_deleted") || { formulas: {}, insumos: {}, produccion: {}, categories: {} };
 if(!deletedMeta.formulas) deletedMeta.formulas = {};
 if(!deletedMeta.insumos) deletedMeta.insumos = {};
 if(!deletedMeta.produccion) deletedMeta.produccion = {};
+if(!deletedMeta.categories) deletedMeta.categories = {};
 let editingId      = null;
 let activeFormula  = null;
 let lastInciData   = null;
@@ -1986,23 +1986,60 @@ const CAT_EMOJIS = [
 ];
 
 function load(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch{ return null; } }
+function pruneProductionBmrSnapshots(keepCount = 5){
+  if(!Array.isArray(productionLogs) || !productionLogs.length) return;
+  let kept = 0;
+  [...productionLogs]
+    .sort((a, b) => (b.tsUpdated || b.ts || 0) - (a.tsUpdated || a.ts || 0))
+    .forEach(l => {
+      if(l && l.bmrHtmlSnapshot){
+        if(kept < keepCount){ kept++; }
+        else { l.bmrHtmlSnapshot = ""; }
+      }
+    });
+}
+function safeLocalStorageSet(key, value){
+  try{
+    localStorage.setItem(key, value);
+    return true;
+  }catch(err){
+    // Si QuotaExceededError ocurre (ej. snapshots BMR acumulados), podar snapshots viejos y reintentar
+    try{
+      pruneProductionBmrSnapshots(2);
+      localStorage.setItem("cosmolab_produccion", JSON.stringify(productionLogs));
+      localStorage.setItem(key, value);
+      return true;
+    }catch(err2){
+      try{
+        pruneProductionBmrSnapshots(0);
+        localStorage.setItem("cosmolab_produccion", JSON.stringify(productionLogs));
+        localStorage.setItem(key, value);
+        return true;
+      }catch(err3){
+        console.warn("No se pudo guardar en localStorage (" + key + "):", err3);
+        return false;
+      }
+    }
+  }
+}
 function persistDeletedMeta(){
-  localStorage.setItem("cosmolab_deleted", JSON.stringify(deletedMeta));
+  safeLocalStorageSet("cosmolab_deleted", JSON.stringify(deletedMeta));
 }
 function persist(){
-  localStorage.setItem("cosmolab_v4", JSON.stringify(formulas));
-  localStorage.setItem("cosmolab_cats", JSON.stringify(categories));
+  safeLocalStorageSet("cosmolab_v4", JSON.stringify(formulas));
+  safeLocalStorageSet("cosmolab_cats", JSON.stringify(categories));
   persistDeletedMeta();
   updateStats(); renderSidebarCats(); refreshAutocompleteLists();
   if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
 }
 function persistPriceDB(){
-  localStorage.setItem("cosmolab_precios", JSON.stringify(priceDB));
+  safeLocalStorageSet("cosmolab_precios", JSON.stringify(priceDB));
   persistDeletedMeta();
   if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
 }
 function persistProductionLogs(){
-  localStorage.setItem("cosmolab_produccion", JSON.stringify(productionLogs));
+  pruneProductionBmrSnapshots(8);
+  safeLocalStorageSet("cosmolab_produccion", JSON.stringify(productionLogs));
   persistDeletedMeta();
   if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
 }
@@ -2974,6 +3011,23 @@ function mergeStockIntoCanonical(oldKey, oldItem, canonicalKey, canonicalItem){
   priceDB[canonicalKey] = pCanon;
 }
 
+function updatePackagingNameInFormula(f, kOld, nOld, newName){
+  let mod = false;
+  if(!f || !Array.isArray(f.presentaciones)) return false;
+  f.presentaciones.forEach(p => {
+    ['envase', 'tapa', 'etiqueta', 'caja'].forEach(comp => {
+      const val = (p[comp] || "").trim();
+      if(!val) return;
+      const kVal = priceKey(val);
+      if(kVal === kOld || (nOld && kVal === nOld)){
+        p[comp] = newName;
+        mod = true;
+      }
+    });
+  });
+  return mod;
+}
+
 function replaceIngredientInFormulas(oldKey, oldNombre, canonicalItem){
   const kOld = priceKey(oldKey);
   const nOld = oldNombre ? priceKey(oldNombre) : "";
@@ -2997,6 +3051,7 @@ function replaceIngredientInFormulas(oldKey, oldNombre, canonicalItem){
 
   formulas.forEach(f => {
     let modified = updateIngList(f.ingredientes);
+    if(updatePackagingNameInFormula(f, kOld, nOld, canonicalItem.nombre)) modified = true;
     if(Array.isArray(f.subFormulas)){
       f.subFormulas.forEach(sub => {
         if(updateIngList(sub.ingredientes)){
@@ -3057,6 +3112,7 @@ function removeIngredientFromFormulas(oldKey, oldNombre){
       const kIng = priceKey(i.nombre);
       return kIng !== kOld && (!nOld || kIng !== nOld);
     });
+    const pkgChanged = updatePackagingNameInFormula(f, kOld, nOld, "");
     let subChanged = false;
     if(Array.isArray(f.subFormulas)){
       f.subFormulas.forEach(sub => {
@@ -3068,7 +3124,7 @@ function removeIngredientFromFormulas(oldKey, oldNombre){
         if(sub.ingredientes.length !== bLen) subChanged = true;
       });
     }
-    if(f.ingredientes.length !== beforeLen || subChanged){
+    if(f.ingredientes.length !== beforeLen || subChanged || pkgChanged){
       countFormulas++;
       f.tsUpdated = Date.now();
       recalculateFormulaCosts(f);
@@ -3082,19 +3138,23 @@ function applyIngredientRename_noRerender(oldKey, newNombre){
   const idx = buildIngredientsIndex();
   const oldItem = idx[oldKey] || priceDB[oldKey] || {};
   const oldNombre = oldItem.nombre || oldKey;
+  const kOld = priceKey(oldKey);
+  const nOld = priceKey(oldNombre);
+  const cleanNew = newNombre.trim();
   
-  // Reemplazar en fórmulas y sub-fórmulas
+  // Reemplazar en fórmulas, sub-fórmulas y empaques de presentaciones
   formulas.forEach(f => {
     let mod = false;
     const renameIn = (list) => (list || []).forEach(i => {
       const kIng = priceKey(i.nombre);
-      if(kIng === priceKey(oldKey) || kIng === priceKey(oldNombre)){
-        i.nombre = newNombre.trim();
+      if(kIng === kOld || (nOld && kIng === nOld)){
+        i.nombre = cleanNew;
         mod = true;
       }
     });
     renameIn(f.ingredientes);
     if(Array.isArray(f.subFormulas)) f.subFormulas.forEach(sub => renameIn(sub.ingredientes));
+    if(updatePackagingNameInFormula(f, kOld, nOld, cleanNew)) mod = true;
     if(mod) f.tsUpdated = Date.now();
   });
   
@@ -3142,7 +3202,7 @@ function renameIngredient(oldKey){
   if(!nuevo || !nuevo.trim() || nuevo.trim() === current) return;
   const canon = nuevo.trim();
 
-  // Actualizar fórmulas y sub-fórmulas
+  // Actualizar fórmulas, sub-fórmulas y empaques de presentaciones
   formulas.forEach(f => {
     let mod = false;
     const rn = (list) => (list || []).forEach(i => {
@@ -3153,6 +3213,7 @@ function renameIngredient(oldKey){
     });
     rn(f.ingredientes);
     if(Array.isArray(f.subFormulas)) f.subFormulas.forEach(sub => rn(sub.ingredientes));
+    if(updatePackagingNameInFormula(f, oldKey, priceKey(current), canon)) mod = true;
     if(mod) f.tsUpdated = Date.now();
   });
 
@@ -3628,7 +3689,7 @@ function exportIngredientsJsonForERP(){
 
 // Exporta la Lista de Materiales (BOM) de una fórmula para ERP
 function exportFormulaBOM(id){
-  const f = formulas.find(x => x.id === id);
+  const f = formulas.find(x => String(x.id) === String(id));
   if(!f) return;
   const idx = buildIngredientsIndex();
   const bom = {
@@ -4371,7 +4432,7 @@ Responde en español, corto y directo (máx. 4-5 líneas salvo que pidan más de
 
 
 // Registra/actualiza el precio y densidad de un ingrediente en la base global
-function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor, fase, customSKU, stock, stockMin, unidadStock, isCatalog = false){
+function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor, fase, customSKU, stock, stockMin, unidadStock, isCatalog = false, opts = {}){
   let cleanNombre = (nombre || "").trim();
   const cleanInci = (inci || "").trim();
   if(!cleanNombre && !cleanInci) return;
@@ -4469,7 +4530,7 @@ function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor,
     if(deletedMeta?.insumos) delete deletedMeta.insumos[kInci];
   }
   
-  persistPriceDB();
+  if(!opts?.skipPersist) persistPriceDB();
 }
 
 function lookupPrice(nombre, inci){
@@ -4485,7 +4546,7 @@ function rebuildPriceDB(){
       const k = priceKey(i.nombre) || priceKey(i.inci);
       if(!k) return;
       const existiaAntes = !!lookupPrice(i.nombre, i.inci);
-      rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP);
+      rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase, undefined, undefined, undefined, undefined, false, { skipPersist: true });
       if(existiaAntes) actualizados++; else nuevos++;
     });
   });
@@ -4547,8 +4608,31 @@ async function callGroq(messages, system, maxTokens=1500){
 // ═══════════════════════════════════════════════
 // NAVIGATION
 // ═══════════════════════════════════════════════
+function newFormula(){
+  const editorView = document.getElementById("view-editor");
+  if(editorView?.classList.contains("active") && autosaveTimer){
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    window.__autosavePending = false;
+    autosaveFormula();
+  }
+  editingId = null;
+  openEditor(null);
+  showView("editor");
+}
+
 function showView(name){
-  if(name!=="editor"){ clearTimeout(autosaveTimer); }
+  const editorView = document.getElementById("view-editor");
+  const wasEditorActive = editorView?.classList.contains("active");
+  if(name!=="editor" && wasEditorActive){
+    if(autosaveTimer){
+      clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+      window.__autosavePending = false;
+      autosaveFormula();
+    }
+    editingId = null;
+  }
   document.querySelectorAll(".view").forEach(v=>v.classList.remove("active"));
   const targetView = document.getElementById("view-"+name);
   if(targetView) targetView.classList.add("active");
@@ -4683,18 +4767,23 @@ function addCategory(){
   const name=document.getElementById("new-cat-name").value.trim();
   if(!name) return;
   if(categories.find(c=>c.nombre.toLowerCase()===name.toLowerCase())){ alert("Ya existe."); return; }
-  categories.push({id:uid(),nombre:name,color:selectedColor,emoji:selectedEmoji});
+  const id = uid();
+  if(deletedMeta?.categories) delete deletedMeta.categories[String(id)];
+  categories.push({id,nombre:name,color:selectedColor,emoji:selectedEmoji,tsUpdated:Date.now()});
   persist(); document.getElementById("new-cat-name").value="";
   renderCatsView(); populateCatSelect();
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 }
 
 function deleteCategory(id){
   const count=formulas.filter(f=>f.categoriaId===id).length;
   if(count>0&&!confirm(`Esta categoría tiene ${count} fórmula(s). ¿Eliminar de todas?`)) return;
-  formulas=formulas.map(f=>f.categoriaId===id?{...f,categoriaId:""}:f);
-  categories=categories.filter(c=>c.id!==id);
+  formulas=formulas.map(f=>f.categoriaId===id?{...f,categoriaId:"",tsUpdated:Date.now()}:f);
+  categories=categories.filter(c=>String(c.id)!==String(id));
+  if(deletedMeta?.categories) deletedMeta.categories[String(id)] = Date.now();
   if(activeFilter===id) activeFilter="all";
   persist(); renderCatsView(); populateCatSelect(); renderCards();
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 }
 
 function renderCatsView(){
@@ -4797,9 +4886,9 @@ function saveEditCat(){
   if(!editingCatId) return;
   const nombre = document.getElementById("edit-cat-nombre").value.trim();
   if(!nombre){ alert("El nombre no puede estar vacío."); return; }
-  categories = categories.map(c => c.id===editingCatId
+  categories = categories.map(c => String(c.id)===String(editingCatId)
     ? {...c, nombre, subtitulo:document.getElementById("edit-cat-subtitulo").value.trim(),
-        emoji:editCatEmoji, color:editCatColor}
+        emoji:editCatEmoji, color:editCatColor, tsUpdated:Date.now()}
     : c);
   persist();
   renderCatsView();
@@ -4808,6 +4897,7 @@ function saveEditCat(){
   renderCards();
   closeModal("modal-edit-cat");
   editingCatId = null;
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 }
 
 function populateCatSelect(){
@@ -4824,11 +4914,13 @@ let activeInciTargetTbody = "ing-tbody";
 
 function openEditor(id){
   clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  window.__autosavePending = false;
   refreshAutocompleteLists();
   const ind=document.getElementById("autosave-indicator"); if(ind) ind.textContent="";
   editingId=id;
   document.getElementById("editor-title").textContent=id?"Editar fórmula":"Nueva fórmula";
-  const f=id?formulas.find(x=>x.id===id):null;
+  const f=id?formulas.find(x=>String(x.id)===String(id)):null;
   document.getElementById("f-nombre").value=f?.nombre||"";
   document.getElementById("f-descripcion").value=f?.descripcion||"";
   document.getElementById("f-notas").value=f?.notas||"";
@@ -4889,7 +4981,7 @@ function openEditor(id){
   updateCosts();
 }
 
-function cancelEdit(){ clearTimeout(autosaveTimer); editingId=null; showView("home"); }
+function cancelEdit(){ clearTimeout(autosaveTimer); autosaveTimer=null; window.__autosavePending=false; editingId=null; showView("home"); }
 
 function editFormula(id){
   editingId = id;
@@ -5756,24 +5848,50 @@ function computeCostSnapshot(){
 // ═══════════════════════════════════════════════
 // SAVE FORMULA
 // ═══════════════════════════════════════════════
+function uniqueFormulaId(){
+  let id = uid();
+  while(formulas.some(x => String(x.id) === String(id))) id = uid();
+  return id;
+}
+
+let __duplicatingInFlight = false;
 async function duplicateFormula(id){
+  if(__duplicatingInFlight) return;
   const src = formulas.find(f=>String(f.id)===String(id));
   if(!src) return;
-  const copy = JSON.parse(JSON.stringify(src));
-  copy.id = uid();
-  copy.nombre = src.nombre + " (Copia)";
-  copy.status = "borrador";
-  copy.version = "v1.0";
-  copy.versionHistory = [];
-  copy.ts = Date.now();
-  copy.tsUpdated = Date.now();
-  formulas.unshift(copy);
-  persist();
-  if(window.__forceFirestoreSyncNow) await window.__forceFirestoreSyncNow();
-  showView("editor");
-  openEditor(copy.id);
-  editingId = copy.id;
-  document.getElementById("editor-title").textContent = "Editar copia";
+  __duplicatingInFlight = true;
+  try{
+    const copy = JSON.parse(JSON.stringify(src));
+    copy.id = uniqueFormulaId();
+    copy.nombre = (src.nombre || "Fórmula") + " (Copia)";
+    copy.status = "borrador";
+    copy.version = "v1.0";
+    copy.versionHistory = [];
+    copy.ts = Date.now();
+    copy.tsUpdated = Date.now();
+    if(deletedMeta?.formulas) delete deletedMeta.formulas[String(copy.id)];
+    formulas.unshift(copy);
+    persist();
+
+    // Abrir el editor inmediatamente con la copia ya registrada en memoria y localStorage
+    editingId = copy.id;
+    showView("editor");
+    openEditor(copy.id);
+    document.getElementById("editor-title").textContent = "Editar copia";
+
+    if(window.__forceFirestoreSyncNow){
+      const synced = await window.__forceFirestoreSyncNow();
+      const ind = document.getElementById("autosave-indicator");
+      if(synced === false && ind){
+        ind.textContent = "⚠ Copia guardada localmente; error al sincronizar con la nube";
+      } else if(ind){
+        const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
+        ind.textContent = `✓ Copia guardada en la nube · ${hora}`;
+      }
+    }
+  }finally{
+    __duplicatingInFlight = false;
+  }
 }
 
 function buildFormulaFromEditor(existing, opts){
@@ -5827,6 +5945,8 @@ function buildFormulaFromEditor(existing, opts){
 
 async function saveFormula(){
   clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  window.__autosavePending = false;
   const nombreInput = document.getElementById("f-nombre");
   const nombre = nombreInput ? nombreInput.value.trim() : "";
   if(!nombre){
@@ -5848,29 +5968,52 @@ async function saveFormula(){
   // Registrar de forma garantizada todos los insumos en el Catálogo de Insumos con resolución canónica
   (f.ingredientes || []).forEach(i => {
     if(i.nombre || i.inci){
-      rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase);
+      rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase, undefined, undefined, undefined, undefined, false, { skipPersist: true });
     }
   });
   
+  // Si algún filtro activo en Home ocultaría la fórmula recién guardada (ej. copia en 'borrador'), limpiarlo para mostrarla
+  const filterStatusEl = document.getElementById("filter-status");
+  if(filterStatusEl && filterStatusEl.value && filterStatusEl.value !== (f.status || "borrador")){
+    filterStatusEl.value = "";
+  }
+  const searchEl = document.getElementById("search-input");
+  if(searchEl && searchEl.value.trim() && !f.nombre.toLowerCase().includes(searchEl.value.trim().toLowerCase())){
+    searchEl.value = "";
+  }
+  if(activeFilter !== "all" && activeFilter !== f.categoriaId){
+    setFilter("all");
+  }
+
+  persistPriceDB();
   persist();
   editingId = null;
   showView("home");
-  if(window.__forceFirestoreSyncNow) await window.__forceFirestoreSyncNow();
+  if(window.__forceFirestoreSyncNow){
+    const synced = await window.__forceFirestoreSyncNow();
+    if(synced === false){
+      alert("⚠ La fórmula se guardó localmente en este navegador, pero no se pudo sincronizar con la nube.\n\nDetalle: " + (window.__lastFirestoreSyncError || "Sin conexión o tamaño excedido."));
+    }
+  }
 }
 
 // ═══════════════════════════════════════════════
 // AUTOGUARDADO
 // ═══════════════════════════════════════════════
 let autosaveTimer=null;
+window.__autosavePending = false;
 function scheduleAutosave(){
   if(document.getElementById("view-editor")?.classList.contains("active")!==true) return;
   clearTimeout(autosaveTimer);
+  window.__autosavePending = true;
   const ind=document.getElementById("autosave-indicator");
   if(ind) ind.textContent="Editando…";
   autosaveTimer=setTimeout(autosaveFormula, 1500);
 }
 
 function autosaveFormula(){
+  autosaveTimer = null;
+  window.__autosavePending = false;
   if(document.getElementById("view-editor")?.classList.contains("active")!==true) return;
   const nombre=document.getElementById("f-nombre")?.value.trim();
   const ind=document.getElementById("autosave-indicator");
@@ -5886,8 +6029,9 @@ function autosaveFormula(){
     editingId = f.id;
   }
   (f.ingredientes||[]).forEach(i=>{
-    if(i.nombre || i.inci) rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase);
+    if(i.nombre || i.inci) rememberPrice(i.nombre, i.inci, i.precio, i.unidadCosto, i.densidadMP, i.proveedor, i.fase, undefined, undefined, undefined, undefined, false, { skipPersist: true });
   });
+  persistPriceDB();
   persist();
   if(ind){
     const hora=new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
@@ -6077,9 +6221,10 @@ function renderInciPanel(ings){
   document.getElementById("inci-panel-text").textContent=sorted.map(i=>i.inci||i.nombre).filter(Boolean).join(", ");
 }
 
-function copyInci(){
+function copyInci(btn){
+  const targetBtn = btn || (typeof event !== "undefined" ? event.target : null);
   navigator.clipboard.writeText(document.getElementById("inci-panel-text").textContent).then(()=>{
-    const btn=event.target; btn.textContent="✓ Copiado"; setTimeout(()=>btn.textContent="Copiar",1500);
+    if(targetBtn){ targetBtn.textContent="✓ Copiado"; setTimeout(()=>targetBtn.textContent="Copiar",1500); }
   });
 }
 
@@ -6087,7 +6232,7 @@ function copyInci(){
 // LOTE
 // ═══════════════════════════════════════════════
 function openLote(id){
-  activeFormula=formulas.find(f=>f.id===id);
+  activeFormula=formulas.find(f=>String(f.id)===String(id));
   if(!activeFormula) return;
   document.getElementById("lote-title").textContent=`Lote — ${activeFormula.nombre}`;
   document.getElementById("lote-size").value=activeFormula.loteRef||1000;
@@ -6676,7 +6821,8 @@ async function generarProcedimiento(){
 // SIMULADOR
 // ═══════════════════════════════════════════════
 async function openSim(id){
-  activeFormula=formulas.find(f=>f.id===id);
+  activeFormula=formulas.find(f=>String(f.id)===String(id));
+  if(!activeFormula) return;
   document.getElementById("sim-title").textContent=`Simulación — ${activeFormula.nombre}`;
   document.getElementById("sim-loading").style.display="flex";
   document.getElementById("sim-text").style.display="none";
@@ -6699,7 +6845,8 @@ async function openSim(id){
 // EXPERTO CHAT
 // ═══════════════════════════════════════════════
 async function openExperto(id){
-  activeFormula=formulas.find(f=>f.id===id);
+  activeFormula=formulas.find(f=>String(f.id)===String(id));
+  if(!activeFormula) return;
   document.getElementById("experto-title").textContent=`Experto — ${activeFormula.nombre}`;
   chatHistory=[]; document.getElementById("chat-messages").innerHTML="";
   document.getElementById("chat-input").value="";
@@ -6747,7 +6894,7 @@ function escNl(s){ return esc(s).replace(/\n/g,"<br>"); }
 // VERSIONES
 // ═══════════════════════════════════════════════
 function restoreVersion(formulaId, versionIndex){
-  const f = formulas.find(x => x.id === formulaId);
+  const f = formulas.find(x => String(x.id) === String(formulaId));
   if(!f || !f.versionHistory || !f.versionHistory[versionIndex]) return;
   const target = f.versionHistory[versionIndex];
   if(!confirm(`¿Deseas restaurar la versión "${target.version}" (${target.note||'Sin nota'})? Se guardará como la versión activa.`)) return;
@@ -6771,7 +6918,7 @@ function restoreVersion(formulaId, versionIndex){
 }
 
 function openVersions(id){
-  const f=formulas.find(x=>x.id===id);
+  const f=formulas.find(x=>String(x.id)===String(id));
   if(!f) return;
   document.getElementById("versions-title").textContent=`Historial de Versiones — ${f.nombre}`;
   const list=document.getElementById("versions-list");
@@ -6814,7 +6961,8 @@ function normalizeFormulaForImport(raw){
 
   if(!nombre && (!Array.isArray(rawIngs) || rawIngs.length === 0)) return null;
 
-  const ingredientes = Array.isArray(rawIngs) ? rawIngs.map(i => ({
+  const mapIng = i => ({
+    id: i.id || uid(),
     fase: i.fase || i.phase || "A",
     nombre: (i.nombre || i.name || i.commercial_name || i.raw_material_name || "").trim(),
     inci: (i.inci || i.inci_name || "").trim(),
@@ -6822,21 +6970,45 @@ function normalizeFormulaForImport(raw){
     precio: (i.precio !== undefined && i.precio !== null && i.precio !== "") ? parseFloat(i.precio) : ((i.unit_cost !== undefined && i.unit_cost !== null && i.unit_cost !== "") ? parseFloat(i.unit_cost) : null),
     unidadCosto: i.unidadCosto || i.cost_unit || i.unit || "g",
     densidadMP: (i.densidadMP !== undefined && i.densidadMP !== null && i.densidadMP !== "" && !isNaN(parseFloat(i.densidadMP))) ? parseFloat(i.densidadMP) : ((i.densidad !== undefined && i.densidad !== null && !isNaN(parseFloat(i.densidad))) ? parseFloat(i.densidad) : ((i.density_g_ml !== undefined && i.density_g_ml !== null && !isNaN(parseFloat(i.density_g_ml))) ? parseFloat(i.density_g_ml) : null)),
-    proveedor: (i.proveedor || i.supplier || "").trim()
-  })) : [];
+    proveedor: (i.proveedor || i.supplier || "").trim(),
+    ...(i.subFormulaId ? { subFormulaId: i.subFormulaId } : {}),
+    ...(i.subFormulaNombre ? { subFormulaNombre: i.subFormulaNombre } : {}),
+    ...(i.subFormulaPesoG !== undefined ? { subFormulaPesoG: i.subFormulaPesoG } : {}),
+    ...(i.subFormulaPct !== undefined ? { subFormulaPct: i.subFormulaPct } : {})
+  });
+
+  const ingredientes = Array.isArray(rawIngs) ? rawIngs.map(mapIng) : [];
+  const subFormulas = Array.isArray(f.subFormulas)
+    ? f.subFormulas.map(sub => ({
+        id: sub.id || ("sub_" + uid()),
+        nombre: sub.nombre || "Componente",
+        pesoG: parseFloat(sub.pesoG) || 100,
+        ingredientes: Array.isArray(sub.ingredientes) ? sub.ingredientes.map(mapIng) : []
+      }))
+    : [];
+
+  const ohNum = parseFloat(f.overhead);
+  const mgNum = parseFloat(f.margen);
 
   return {
     id: String(f.id || f.formula_id || uid()),
     nombre: nombre || "Fórmula Importada",
     categoriaId: f.categoriaId || f.category_id || "",
+    descripcion: f.descripcion || f.description || "",
     version: f.version || "v1.0",
     status: f.status || "borrador",
     loteRef: parseFloat(f.loteRef ?? f.standard_batch_size_g ?? f.batch_size) || 1000,
+    overhead: !isNaN(ohNum) && ohNum >= 0 ? ohNum : 15,
+    margen: !isNaN(mgNum) && mgNum >= 0 ? mgNum : 40,
     densidad: parseFloat(f.densidad ?? f.finished_density_g_ml ?? f.density) || 1.0,
+    costoPer100: f.costoPer100 ?? null,
+    pvpPer100: f.pvpPer100 ?? null,
     ph: f.ph ?? f.ph_target ?? "",
+    subFormulas,
+    otrosCostos: Array.isArray(f.otrosCostos) ? f.otrosCostos : [],
     procedimiento: Array.isArray(f.procedimiento) ? f.procedimiento : (Array.isArray(f.procedure) ? f.procedure : []),
     presentaciones: Array.isArray(f.presentaciones) ? f.presentaciones : (Array.isArray(f.packagings) ? f.packagings : []),
-    versiones: Array.isArray(f.versiones) ? f.versiones : (Array.isArray(f.versions) ? f.versions : []),
+    versionHistory: Array.isArray(f.versionHistory) ? f.versionHistory : (Array.isArray(f.versiones) ? f.versiones : (Array.isArray(f.versions) ? f.versions : [])),
     notas: f.notas || f.notes || "",
     ingredientes,
     ts: f.ts || Date.now(),
@@ -6935,10 +7107,10 @@ function handleImport(e){
       }
 
       if(!confirm(`Importar ${rawFormulas.length} fórmulas, ${nC.length} categorías y ${nPrecios} precios de ingredientes?`)) return;
-      nC.forEach(c=>{ if(!categories.find(x=>x.id===c.id)) categories.push(c); });
+      nC.forEach(c=>{ if(!categories.find(x=>String(x.id)===String(c.id))) categories.push(c); });
       rawFormulas.forEach(raw=>{
         const f = normalizeFormulaForImport(raw) || raw;
-        if(!formulas.find(x=>x.id===f.id)) formulas.unshift(f);
+        if(!formulas.find(x=>String(x.id)===String(f.id))) formulas.unshift(f);
       });
       Object.assign(priceDB, nP); // los precios importados sobreescriben coincidencias existentes
       if(Array.isArray(d.productionLogs)){
@@ -7107,45 +7279,9 @@ async function printLote(){
   const loteCode = document.getElementById("bmr-lote-code")?.value.trim() || ("LOT-" + new Date().toISOString().slice(0,10).replace(/-/g,"") + "-01");
   const operario = document.getElementById("bmr-operario")?.value.trim() || "Operario Responsable";
   const verificador = document.getElementById("bmr-verificador")?.value.trim() || "Control de Calidad / QA";
-  const cat = categories.find(c=>c.id===f.categoriaId);
+  const cat = categories.find(c=>String(c.id)===String(f.categoriaId));
   const overhead = mermaPct;
-  const margen = f.margen || 0;
-
-  let rowsHtml = "";
-  let totalCosto = 0; let hasCosts = false;
-  const phases = [...PHASES.slice(1), ""];
-  const gramosPorIngrediente = [];
-  phases.forEach(fase => {
-    const ings = f.ingredientes.filter(i=>(i.fase||"")===fase);
-    if(!ings.length) return;
-    rowsHtml += `<tr><td colspan="5" style="background:#f5f5f5;font-weight:600;font-size:11px;
-      text-transform:uppercase;letter-spacing:.07em;color:#555;padding:6px 8px">
-      ${fase||"Sin fase"}</td></tr>`;
-    ings.forEach(i=>{
-      const pct = parseFloat(i.porcentaje)||0;
-      const gr = (pct/100*g).toFixed(2);
-      const precio = parseFloat(i.precio)||0;
-      const dMP = i.densidadMP || getPreloadedDensity(i.nombre, i.inci) || f.densidad || 1;
-      const costoIng = precio>0 ? gr*costoAGramo(precio, i.unidadCosto||"g", dMP) : null;
-      if(costoIng!==null){ totalCosto+=parseFloat(costoIng); hasCosts=true; }
-      gramosPorIngrediente.push({nombre:i.nombre||"",inci:i.inci||"",fase:fase||"—",porcentaje:pct,gramos:gr});
-      rowsHtml += `<tr>
-        <td>${esc(i.nombre||"")}</td>
-        <td style="color:#555;font-size:11px">${esc(i.inci||"")}</td>
-        <td style="text-align:center">${pct}%</td>
-        <td style="text-align:right;font-weight:500">${gr} g</td>
-        <td style="text-align:right">${costoIng!==null?fmtMoney(costoIng):"—"}</td>
-      </tr>`;
-    });
-  });
-
   const totalPct = f.ingredientes.reduce((s,i)=>s+(parseFloat(i.porcentaje)||0),0);
-  rowsHtml += `<tr class="pf-total-row">
-    <td colspan="2"><strong>TOTAL</strong></td>
-    <td style="text-align:center"><strong>${totalPct.toFixed(2)}%</strong></td>
-    <td style="text-align:right"><strong>${g.toFixed?g.toFixed(2):g} g</strong></td>
-    <td style="text-align:right"><strong>${hasCosts?fmtMoney(totalCosto):"—"}</strong></td>
-  </tr>`;
 
   let procHtml = "";
   const btn = document.getElementById("btn-print-lote");
@@ -7160,9 +7296,7 @@ async function printLote(){
     const pasosOriginales = f.procedimiento.map((s,idx)=>typeof s==='string'?`${idx+1}. ${s}`:`${idx+1}. ${s.texto||s}`).join("\n");
     if(btn){ btn.disabled=true; btn.textContent=`Adaptando cantidades a ${g}g…`; }
     try{
-      const ingText = gramosPorIngrediente
-        .map(i=>`- ${i.nombre} (${i.inci||"—"}) | Fase: ${i.fase} | ${i.porcentaje}% | ${i.gramos} g`)
-        .join("\n");
+      const ingText = formatFormulaIngsForAI(f, g);
       const res = await callGroq(
         [{role:"user", content:`Fórmula: ${f.nombre}\nLote exacto a producir: ${g} g\n\nPasos definidos en la fórmula (respétalos tal cual, solo ajusta cantidades):\n${pasosOriginales}\n\nIngredientes con cantidades exactas del lote:\n${ingText}`}],
         SYS.procedimientoLote, 2500
@@ -8060,7 +8194,8 @@ function onManualLoteUnitsInput(){
     const cap = parseFloat(p.cantidad) || 0;
     const u = (p.unidad || "g").toLowerCase();
     const dens = parseFloat(f.densidad) || 1.0;
-    const gramosPorUnidad = u === "ml" ? cap * dens : cap;
+    const toGramsMap = { g: 1, oz: 28.35, kg: 1000, ml: dens, l: 1000 * dens };
+    const gramosPorUnidad = cap * (toGramsMap[u] || 1);
     if(units > 0 && gramosPorUnidad > 0){
       sizeEl.value = Math.round(units * gramosPorUnidad * 100) / 100;
     }
@@ -8202,7 +8337,7 @@ function exportProductionLogsCSV(){
 
 function printProc(){
   const f = procModalFormulaId
-    ? formulas.find(x=>x.id===procModalFormulaId)
+    ? formulas.find(x=>String(x.id)===String(procModalFormulaId))
     : activeFormula;
   if(!f) return;
 
@@ -8267,7 +8402,7 @@ let procModalFormulaId = null;
 
 function openProcModal(id){
   procModalFormulaId = id;
-  const f = formulas.find(x=>x.id===id);
+  const f = formulas.find(x=>String(x.id)===String(id));
   if(!f) return;
   document.getElementById("proc-modal-title").textContent = `Procedimiento — ${f.nombre}`;
   document.getElementById("proc-modal-gen-status").textContent = "";
@@ -8284,15 +8419,16 @@ function closeProcModal(){
 function saveProcModal(){
   if(!procModalFormulaId) return;
   const steps = getProcSteps("proc-modal-steps");
-  formulas = formulas.map(f => f.id===procModalFormulaId ? {...f, procedimiento:steps, tsUpdated:Date.now()} : f);
+  formulas = formulas.map(f => String(f.id)===String(procModalFormulaId) ? {...f, procedimiento:steps, tsUpdated:Date.now()} : f);
   persist();
   renderCards();
   closeProcModal();
+  if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 }
 
 async function generarProcedimientoModal(){
   if(!procModalFormulaId) return;
-  const f = formulas.find(x=>x.id===procModalFormulaId);
+  const f = formulas.find(x=>String(x.id)===String(procModalFormulaId));
   if(!f||!f.ingredientes.length){ alert("La fórmula no tiene ingredientes."); return; }
   document.getElementById("proc-modal-loading").style.display = "flex";
   document.getElementById("proc-modal-gen-status").textContent = "";
@@ -8634,6 +8770,22 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
     return out;
   }
 
+  function buildCloudPayload(){
+    const compactProdLogs = (productionLogs || []).map(l => {
+      const copy = Object.assign({}, l);
+      delete copy.bmrHtmlSnapshot; // Mantener documento Firestore ligero; el PDF se reimprime desde localStorage o regenera al instante
+      return copy;
+    });
+    return {
+      formulas: cleanForFirestore(formulas),
+      categories: cleanForFirestore(categories),
+      priceDB: cleanForFirestore(priceDB),
+      productionLogs: cleanForFirestore(compactProdLogs),
+      deletedMeta: cleanForFirestore(deletedMeta),
+      updatedAt: serverTimestamp()
+    };
+  }
+
   function scheduleFirestoreSync(){
     if(applyingRemote) return; // evita loop justo después de aplicar datos remotos
     const user = auth.currentUser;
@@ -8646,25 +8798,16 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
     setSaveStatus("Guardando…", "");
     clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
+      syncTimer = null;
       try{
-        const compactProdLogs = (productionLogs || []).map(l => {
-          const copy = Object.assign({}, l);
-          delete copy.bmrHtmlSnapshot; // Mantener documento Firestore ligero; el PDF se reimprime desde localStorage o regenera al instante
-          return copy;
-        });
-        await setDoc(doc(db, "users", user.uid), {
-          formulas: cleanForFirestore(formulas),
-          categories: cleanForFirestore(categories),
-          priceDB: cleanForFirestore(priceDB),
-          productionLogs: cleanForFirestore(compactProdLogs),
-          deletedMeta: cleanForFirestore(deletedMeta),
-          updatedAt: serverTimestamp()
-        });
+        await setDoc(doc(db, "users", user.uid), buildCloudPayload());
+        window.__lastFirestoreSyncError = "";
         lastRemoteFormulaCount = formulas.length;
         const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
         setSaveStatus(`Guardado ✓ ${hora}`, "ok");
       }catch(err){
         console.error("Error guardando en Firestore:", err);
+        window.__lastFirestoreSyncError = err?.message || String(err);
         setSaveStatus("Error al guardar ⚠", "err");
       }
     }, 1200);
@@ -8676,27 +8819,18 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
     const user = auth.currentUser;
     if(!user) return false;
     clearTimeout(syncTimer);
+    syncTimer = null;
     setSaveStatus("Guardando…", "");
     try{
-      const compactProdLogs = (productionLogs || []).map(l => {
-        const copy = Object.assign({}, l);
-        delete copy.bmrHtmlSnapshot;
-        return copy;
-      });
-      await setDoc(doc(db, "users", user.uid), {
-        formulas: cleanForFirestore(formulas),
-        categories: cleanForFirestore(categories),
-        priceDB: cleanForFirestore(priceDB),
-        productionLogs: cleanForFirestore(compactProdLogs),
-        deletedMeta: cleanForFirestore(deletedMeta),
-        updatedAt: serverTimestamp()
-      });
+      await setDoc(doc(db, "users", user.uid), buildCloudPayload());
+      window.__lastFirestoreSyncError = "";
       lastRemoteFormulaCount = formulas.length;
       const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
       setSaveStatus(`Guardado ✓ ${hora}`, "ok");
       return true;
     }catch(err){
       console.error("Error guardando en Firestore:", err);
+      window.__lastFirestoreSyncError = err?.message || String(err);
       setSaveStatus("Error al guardar ⚠", "err");
       return false;
     }
@@ -8704,12 +8838,29 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
   window.__forceFirestoreSyncNow = forceFirestoreSyncNow;
 
   window.addEventListener("beforeunload", (e)=>{
-    if(syncTimer){ e.preventDefault(); e.returnValue = ""; }
+    if(syncTimer || window.__autosavePending){ e.preventDefault(); e.returnValue = ""; }
+  });
+
+  // Sincronización básica entre pestañas del mismo navegador cuando otra pestaña actualiza localStorage
+  window.addEventListener("storage", (e)=>{
+    if(!e || !e.key) return;
+    if(e.key === "cosmolab_v4" && document.getElementById("view-editor")?.classList.contains("active") !== true){
+      try{
+        const next = JSON.parse(e.newValue || "[]");
+        if(Array.isArray(next)){ formulas = next; if(typeof renderCards === "function") renderCards(); if(typeof updateStats === "function") updateStats(); }
+      }catch(_e){}
+    } else if(e.key === "cosmolab_cats"){
+      try{
+        const nextC = JSON.parse(e.newValue || "[]");
+        if(Array.isArray(nextC)){ categories = nextC; if(typeof renderSidebarCats === "function") renderSidebarCats(); if(typeof renderCards === "function") renderCards(); }
+      }catch(_e){}
+    }
   });
 
   async function loadFromFirestore(uid){
     const ref = doc(db, "users", uid);
     applyingRemote = true;
+    let needsCloudSync = false;
     try{
       const snap = await getDoc(ref);
       if(snap.exists()){
@@ -8730,7 +8881,8 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
         deletedMeta = {
           formulas: mergeTombstones(deletedMeta?.formulas, remoteDel?.formulas),
           insumos: mergeTombstones(deletedMeta?.insumos, remoteDel?.insumos),
-          produccion: mergeTombstones(deletedMeta?.produccion, remoteDel?.produccion)
+          produccion: mergeTombstones(deletedMeta?.produccion, remoteDel?.produccion),
+          categories: mergeTombstones(deletedMeta?.categories, remoteDel?.categories)
         };
 
         // Smart Merge formulas respetando tombstones
@@ -8763,7 +8915,32 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
         });
 
         formulas = Array.from(remoteMap.values());
-        categories = remoteCats.length ? remoteCats : categories;
+
+        // Smart Merge categorías respetando tombstones
+        const catMap = new Map();
+        let hadLocalNewerCats = false;
+        (remoteCats || []).forEach(rc => {
+          if(!rc || !rc.id) return;
+          const delTs = deletedMeta.categories[String(rc.id)] || 0;
+          const rTs = rc.tsUpdated || 0;
+          if(delTs > rTs) return;
+          catMap.set(String(rc.id), rc);
+        });
+        (categories || []).forEach(lc => {
+          if(!lc || !lc.id) return;
+          const delTs = deletedMeta.categories[String(lc.id)] || 0;
+          const lTs = lc.tsUpdated || 0;
+          if(delTs > lTs) return;
+          const rc = catMap.get(String(lc.id));
+          if(!rc){
+            catMap.set(String(lc.id), lc);
+            hadLocalNewerCats = true;
+          } else if(lTs > (rc.tsUpdated || 0)){
+            catMap.set(String(lc.id), lc);
+            hadLocalNewerCats = true;
+          }
+        });
+        categories = Array.from(catMap.values());
         
         // Smart Merge priceDB respetando tombstones
         let hadLocalNewerPrice = false;
@@ -8826,30 +9003,19 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
 
         lastRemoteFormulaCount = formulas.length;
 
-        if(hadLocalNewer || hadLocalNewerPrice || hadLocalNewerProd){
+        if(hadLocalNewer || hadLocalNewerCats || hadLocalNewerPrice || hadLocalNewerProd){
           console.log("Preservados datos locales más recientes tras refresco. Sincronizando con la nube...");
-          scheduleFirestoreSync();
+          needsCloudSync = true;
         }
       } else {
         repairGhostAliases(priceDB);
-        const compactProdLogs = (productionLogs || []).map(l => {
-          const copy = Object.assign({}, l);
-          delete copy.bmrHtmlSnapshot;
-          return copy;
-        });
-        await setDoc(ref, {
-          formulas: cleanForFirestore(formulas),
-          categories: cleanForFirestore(categories),
-          priceDB: cleanForFirestore(priceDB),
-          productionLogs: cleanForFirestore(compactProdLogs),
-          deletedMeta: cleanForFirestore(deletedMeta),
-          updatedAt: serverTimestamp()
-        });
+        await setDoc(ref, buildCloudPayload());
         lastRemoteFormulaCount = formulas.length;
       }
       persist();      // refresca localStorage (cache offline) + stats + sidebar
       persistPriceDB();
       persistProductionLogs();
+      if(typeof populateCatSelect === "function") populateCatSelect();
       if(typeof renderCards === "function") renderCards();
       if(typeof populateProductionFilters === "function") populateProductionFilters();
       if(typeof renderProductionLogs === "function") renderProductionLogs();
@@ -8864,6 +9030,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
       setSaveStatus("Error al cargar nube (modo local) ⚠", "err");
     }finally{
       applyingRemote = false;
+      if(needsCloudSync) scheduleFirestoreSync();
     }
   }
 
