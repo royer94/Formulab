@@ -2,30 +2,7 @@
 // Valida sesión Firebase, recibe { messages, system, maxTokens } desde el cliente
 // y llama a Groq usando la API key guardada como variable de entorno.
 
-const FIREBASE_WEB_API_KEY = process.env.FIREBASE_API_KEY || "AIzaSyB_k7ryDd4jyAhaMic6ChnQ4gZ0gb0H6YQ";
-
-async function verifyFirebaseAuth(req) {
-  const authHeader = req.headers.authorization || req.headers.Authorization || "";
-  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (!idToken) return null;
-
-  try {
-    const res = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken })
-      }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    const user = data?.users?.[0];
-    return user?.localId ? user : null;
-  } catch {
-    return null;
-  }
-}
+import { verifyFirebaseAuth } from "./_auth.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -43,9 +20,14 @@ export default async function handler(req, res) {
   }
 
   const { messages, system, maxTokens } = req.body || {};
-  if (!Array.isArray(messages)) {
-    return res.status(400).json({ error: "'messages' es requerido y debe ser un array" });
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return res.status(400).json({ error: "'messages' es requerido y debe ser un array no vacío" });
   }
+  if (messages.length > 40) {
+    return res.status(400).json({ error: "Demasiados mensajes en la solicitud (máx. 40)" });
+  }
+
+  const safeMaxTokens = Math.min(Math.max(Number(maxTokens) || 1500, 64), 4096);
 
   try {
     const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -56,9 +38,10 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
-        max_tokens: maxTokens || 1500,
+        max_tokens: safeMaxTokens,
         messages: [{ role: "system", content: system || "" }, ...messages]
-      })
+      }),
+      signal: AbortSignal.timeout(30000)
     });
 
     const data = await groqRes.json();
@@ -71,6 +54,9 @@ export default async function handler(req, res) {
     return res.status(200).json({ content });
 
   } catch (err) {
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+      return res.status(504).json({ error: "El servicio de IA tardó demasiado en responder (timeout 30s)" });
+    }
     return res.status(500).json({ error: err.message || "Error interno" });
   }
 }

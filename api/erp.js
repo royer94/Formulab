@@ -2,31 +2,9 @@
 // Valida sesión Firebase del usuario y adjunta ERP_API_TOKEN desde variables de entorno
 // para nunca exponer credenciales del ERP en el navegador.
 
-const FIREBASE_WEB_API_KEY = process.env.FIREBASE_API_KEY || "AIzaSyB_k7ryDd4jyAhaMic6ChnQ4gZ0gb0H6YQ";
+import { verifyFirebaseAuth } from "./_auth.js";
+
 const DEFAULT_ERP_URL = process.env.ERP_API_URL || "https://frescuradmin.vercel.app/api/insumos.php";
-
-async function verifyFirebaseAuth(req) {
-  const authHeader = req.headers.authorization || req.headers.Authorization || "";
-  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (!idToken) return null;
-
-  try {
-    const res = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken })
-      }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    const user = data?.users?.[0];
-    return user?.localId ? user : null;
-  } catch {
-    return null;
-  }
-}
 
 export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
@@ -57,7 +35,8 @@ export default async function handler(req, res) {
 
     const fetchOpts = {
       method: isPing ? "GET" : req.method,
-      headers: upstreamHeaders
+      headers: upstreamHeaders,
+      signal: AbortSignal.timeout(15000)
     };
 
     if (!isPing && req.method === "POST") {
@@ -88,6 +67,9 @@ export default async function handler(req, res) {
     }
     res.status(erpRes.status).send(rawText);
   } catch (err) {
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+      return res.status(504).json({ error: "El servidor del ERP tardó demasiado en responder (timeout 15s)" });
+    }
     return res.status(502).json({ error: err.message || "No se pudo conectar con el servidor del ERP" });
   }
 }

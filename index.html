@@ -8653,6 +8653,9 @@ function toggleTheme(){
 }
 async function logoutUser(){
   if(!confirm("¿Cerrar sesión en FormuLab?")) return;
+  if(typeof window.__forceFirestoreSyncNow === "function"){
+    try{ await window.__forceFirestoreSyncNow(); }catch(_e){}
+  }
   if(typeof window.__cosmolabLogout === "function"){
     try{ await window.__cosmolabLogout(); }
     catch(e){ alert("Error al cerrar sesión: " + (e.message || e)); }
@@ -8676,6 +8679,17 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
   editorView.addEventListener("change", scheduleAutosave);
   editorView.addEventListener("click", (e)=>{
     if(e.target.closest("button")) scheduleAutosave();
+  });
+  if(typeof document.addEventListener === "function") document.addEventListener("keydown", (e)=>{
+    if((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "s"){
+      if(editorView.classList.contains("active")){
+        e.preventDefault();
+        const saveBtn = document.getElementById("btn-save");
+        if(saveBtn && !saveBtn.disabled && typeof saveFormula === "function"){
+          saveFormula();
+        }
+      }
+    }
   });
 })();
 </script>
@@ -8868,7 +8882,9 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
     window.__lastFirestoreSyncError = "";
     lastRemoteFormulaCount = formulas.length;
     const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
-    setSaveStatus(`Guardado ✓ ${hora} (${window.__lastCloudPayloadKB || 0} KB)`, "ok");
+    const kb = window.__lastCloudPayloadKB || 0;
+    const warnSuffix = kb >= 750 ? " · ⚠️ cerca del límite 1 MB" : "";
+    setSaveStatus(`Guardado ✓ ${hora} (${kb} KB${warnSuffix})`, kb >= 880 ? "err" : "ok");
   }
 
   function formatSyncError(err){

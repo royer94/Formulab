@@ -1,0 +1,17 @@
+# Variables de entorno y secretos locales
+.env
+.env.*
+!.env.example
+
+# Vercel / Firebase CLI
+.vercel
+.firebase
+
+# Dependencias y logs
+node_modules/
+npm-debug.log*
+
+# Archivos de sistema operativo y editores
+.DS_Store
+Thumbs.db
+*.swp
