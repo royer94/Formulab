@@ -2237,6 +2237,25 @@ function resolveCanonicalInsumoKey(nombre, inci, idx){
   return kNom || kInci;
 }
 
+// Normaliza y deduplica listas o cadenas separadas por coma de proveedores (evita "Marath, Marath, ...")
+function normalizeProveedoresList(input){
+  const raw = Array.isArray(input) ? input : (input ? [input] : []);
+  const seen = new Set();
+  const out = [];
+  raw.forEach(item => {
+    String(item || "").split(/[,;]+/).forEach(part => {
+      const clean = part.trim();
+      if(!clean) return;
+      const key = clean.toLowerCase();
+      if(!seen.has(key)){
+        seen.add(key);
+        out.push(clean);
+      }
+    });
+  });
+  return out;
+}
+
 // Arma la base de ingredientes: proveedor, último precio, fórmulas donde se usa
 function buildIngredientsIndex(){
   const idx = {}; // key -> {sku, nombre, inci, fase, proveedores:Set, precio, unidad, densidadMP, stock, stockMin, unidadStock, ts, formulas:Set}
@@ -2256,7 +2275,7 @@ function buildIngredientsIndex(){
     if(k !== key && priceKey(k) !== key) return; // 'k' no es la clave principal canónica
 
     if(!idx[key]){
-      const provs = new Set(Array.isArray(p.proveedores) ? p.proveedores : (p.proveedor ? [p.proveedor] : []));
+      const provs = new Set(normalizeProveedoresList(Array.isArray(p.proveedores) ? p.proveedores : p.proveedor));
       idx[key] = {
         sku: p.sku || generateSKU(nombre, p.fase),
         nombre: nombre,
@@ -2320,7 +2339,10 @@ function buildIngredientsIndex(){
 
       if(!matchKey || !idx[matchKey]) return;
       const e = idx[matchKey];
-      if(i.proveedor && i.proveedor.trim()) e.proveedores.add(i.proveedor.trim());
+      // Solo heredar proveedor desde fórmulas si el insumo aún no tiene proveedor oficial en el catálogo
+      if(e.proveedores.size === 0 && i.proveedor && i.proveedor.trim()){
+        normalizeProveedoresList(i.proveedor).forEach(pr => e.proveedores.add(pr));
+      }
       if(i.inci && !e.inci) e.inci = i.inci;
       if(i.fase && !e.fase) e.fase = i.fase;
       if(e.precio === null && i.precio !== undefined && i.precio !== null && i.precio !== ""){
@@ -2778,7 +2800,7 @@ async function guardarInsumoModal(){
     applyIngredientRename_noRerender(editKey, nombre);
   }
   
-  rememberPrice(nombre, inci, precio, unidad, dens, proveedor, fase, sku, stock, stockMin, unidadStock, true);
+  rememberPrice(nombre, inci, precio, unidad, dens, proveedor, fase, sku, stock, stockMin, unidadStock, true, { replaceProveedores: true });
   
   // Propagación automática del nuevo precio hacia todas las fórmulas que usan este insumo
   const propRes = propagateIngredientPriceToFormulas(editKey || nombre, precio, unidad, dens, inci, nombre);
@@ -4549,8 +4571,12 @@ function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor,
     ? parseFloat(densidadMP)
     : (existing.densidadMP ? parseFloat(existing.densidadMP) : (getPreloadedDensity(cleanNombre, cleanInci) || null));
     
-  const provSet = new Set(Array.isArray(existing.proveedores) ? existing.proveedores : (existing.proveedor ? [existing.proveedor] : []));
-  if(proveedor && proveedor.trim()) provSet.add(proveedor.trim());
+  const cleanProvList = opts?.replaceProveedores
+    ? normalizeProveedoresList(proveedor)
+    : normalizeProveedoresList([
+        ...(Array.isArray(existing.proveedores) ? existing.proveedores : (existing.proveedor ? [existing.proveedor] : [])),
+        proveedor
+      ]);
 
   // Resolver argumentos de SKU y Stock con tolerancia y total separación entre Stock Actual y Stock Mínimo
   let actualSKU = "";
@@ -4589,8 +4615,10 @@ function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor,
     nombre: cleanNombre || existing.nombre || cleanInci,
     inci: cleanInci || existing.inci || "",
     fase: (fase && fase.trim()) || existing.fase || "",
-    proveedores: [...provSet],
-    proveedor: (proveedor && proveedor.trim()) || existing.proveedor || [...provSet][0] || "",
+    proveedores: cleanProvList,
+    proveedor: opts?.replaceProveedores
+      ? (cleanProvList[0] || "")
+      : ((normalizeProveedoresList(proveedor)[0]) || existing.proveedor || cleanProvList[0] || ""),
     precio: (precio !== undefined && precio !== null && precio !== "" && !isNaN(parseFloat(precio))) ? parseFloat(precio) : (existing.precio !== undefined ? existing.precio : null),
     unidadCosto: unidadCosto || existing.unidadCosto || "g",
     densidadMP: dVal,
