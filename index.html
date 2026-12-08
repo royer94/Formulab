@@ -2114,24 +2114,55 @@ function migratePriceDBKeys(db){
 function repairGhostAliases(db){
   if(!db || typeof db !== "object") return 0;
   migratePriceDBKeys(db);
-  const inciToCanonKey = new Map();
+
+  // 0. Rescatar insumos comerciales reales que fueron ocultados erróneamente como _isAlias por compartir INCI ("NA", "Parfum", etc.)
+  Object.entries(db).forEach(([k, p]) => {
+    if(!p || typeof p !== "object" || !p._isAlias) return;
+    const kNom = priceKey(p.nombre);
+    const kInci = priceKey(p.inci);
+    const isCommercialOwnKey = Boolean(kNom && k === kNom && kNom !== kInci);
+    if(isCommercialOwnKey && p.canonicalKey && p.canonicalKey !== k){
+      const canon = db[p.canonicalKey];
+      const canonNom = canon ? priceKey(canon.nombre) : "";
+      if(!canon || canonNom !== kNom || !_isValidInciForMatch(p.inci)){
+        delete p._isAlias;
+        delete p.canonicalKey;
+      }
+    }
+  });
+
+  // 1. Mapear solo INCIs específicos y únicos hacia su insumo comercial canónico
+  const inciFreq = new Map();
+  const inciTemp = new Map();
   Object.entries(db).forEach(([k, p]) => {
     if(!p || typeof p !== "object" || p._isAlias) return;
     const kNom = priceKey(p.nombre);
     const kInci = priceKey(p.inci);
-    if(kNom && kInci && kNom !== kInci && k === kNom){
-      inciToCanonKey.set(kInci, kNom);
+    if(kNom && kInci && kNom !== kInci && k === kNom && _isValidInciForMatch(p.inci)){
+      inciFreq.set(kInci, (inciFreq.get(kInci) || 0) + 1);
+      inciTemp.set(kInci, kNom);
       const cInci = cleanInciKey(p.inci);
-      if(cInci) inciToCanonKey.set(cInci, kNom);
+      if(cInci && cInci !== kInci && cInci.length > 3){
+        inciFreq.set(cInci, (inciFreq.get(cInci) || 0) + 1);
+        inciTemp.set(cInci, kNom);
+      }
     }
   });
+  const inciToCanonKey = new Map();
+  inciTemp.forEach((canonKey, ik) => {
+    if(inciFreq.get(ik) === 1) inciToCanonKey.set(ik, canonKey);
+  });
 
+  // 2. Marcar como alias únicamente entradas creadas solo con el nombre INCI (sin nombre comercial propio distinto)
   let repaired = 0;
   Object.entries(db).forEach(([k, p]) => {
     if(!p || typeof p !== "object") return;
     const kNom = priceKey(p.nombre);
     const kInci = priceKey(p.inci);
     const cInci = cleanInciKey(p.inci);
+    if(!_isValidInciForMatch(p.inci)) return;
+    const isInciOnlyEntry = (k === kInci || (cInci && k === cInci)) && (!kNom || kNom === kInci || kNom === cInci);
+    if(!isInciOnlyEntry) return;
     const canonKey = inciToCanonKey.get(kInci) || (cInci ? inciToCanonKey.get(cInci) : null);
     if(canonKey && k !== canonKey){
       const wasAlreadyAlias = Boolean(p._isAlias);
@@ -2139,8 +2170,6 @@ function repairGhostAliases(db){
       p.canonicalKey = canonKey;
       const canon = db[canonKey];
       if(canon){
-        // Solo rescatar stock del alias si era la primera vez que se unificaba y el alias es más reciente;
-        // si ya era alias, el registro canónico manda siempre (evita revivir stock cuando se descuenta a 0)
         if(!wasAlreadyAlias && (canon.stock === undefined || canon.stock === null || (canon.stock === 0 && (p.ts || 0) > (canon.ts || 0))) && p.stock > 0){
           canon.stock = p.stock;
         } else {
@@ -4509,11 +4538,12 @@ function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor,
   }
 
   const primaryKey = kNombre || kInci;
+  const validInci = _isValidInciForMatch(cleanInci);
   const existing = (kNombre && priceDB[kNombre] && !priceDB[kNombre]._isAlias)
     ? priceDB[kNombre]
-    : ((kInci && priceDB[kInci] && priceDB[kInci].canonicalKey && priceDB[priceDB[kInci].canonicalKey])
+    : ((kInci && validInci && priceDB[kInci] && priceDB[kInci].canonicalKey && priceDB[priceDB[kInci].canonicalKey])
       ? priceDB[priceDB[kInci].canonicalKey]
-      : (priceDB[primaryKey] || (kInci ? priceDB[kInci] : null) || {}));
+      : (priceDB[primaryKey] || (kInci && validInci ? priceDB[kInci] : null) || {}));
   
   const dVal = (densidadMP !== undefined && densidadMP !== null && densidadMP !== "" && !isNaN(parseFloat(densidadMP)))
     ? parseFloat(densidadMP)
