@@ -2171,8 +2171,8 @@ function resolveCanonicalInsumoKey(nombre, inci, idx){
     return kNom;
   }
 
-  // 3. Buscar por INCI exacto o limpio
-  if(kInci){
+  // 3. Buscar por INCI exacto o limpio (solo si es un INCI específico válido, no "NA"/"Parfum")
+  if(kInci && _isValidInciForMatch(inci)){
     if(priceDB[kInci] && priceDB[kInci].canonicalKey && ((indexObj && indexObj[priceDB[kInci].canonicalKey]) || priceDB[priceDB[kInci].canonicalKey])){
       return priceDB[kInci].canonicalKey;
     }
@@ -4102,6 +4102,16 @@ function parseInsumosCSV(text){
   return items;
 }
 
+// Valida si un INCI es específico y seguro para hacer match o crear alias (evita colisiones en "NA", "Parfum", "Mica", etc.)
+function _isValidInciForMatch(inci){
+  const s = String(inci || "").trim();
+  if(!s) return false;
+  const k = priceKey(s);
+  if(k.length <= 3) return false;
+  if(/^(na|n\/a|ninguno|sin\s*inci|no\s*aplica|parfum|fragrance|aroma|mica|colorant|ci\s*\d+|aqua|water)$/i.test(s)) return false;
+  return true;
+}
+
 // ── Motor de Conciliación y Fusión Inteligente ERP ⟷ FormuLab ──
 async function processERPInsumosImport(rawList, sourceName){
   if(!Array.isArray(rawList) || rawList.length === 0){
@@ -4113,15 +4123,25 @@ async function processERPInsumosImport(rawList, sourceName){
   const existingBySku = new Map();
   const existingByName = new Map();
   const existingByInci = new Map();
+  const inciFreq = new Map();
+  const inciTemp = new Map();
 
   Object.entries(idx).forEach(([key, r]) => {
     if(r.sku) existingBySku.set(String(r.sku).trim().toUpperCase(), { key, item: r });
     if(r.nombre) existingByName.set(priceKey(r.nombre), { key, item: r });
-    if(r.inci){
-      existingByInci.set(priceKey(r.inci), { key, item: r });
+    if(_isValidInciForMatch(r.inci)){
+      const pk = priceKey(r.inci);
+      inciFreq.set(pk, (inciFreq.get(pk) || 0) + 1);
+      inciTemp.set(pk, { key, item: r });
       const ci = cleanInciKey(r.inci);
-      if(ci) existingByInci.set(ci, { key, item: r });
+      if(ci && ci !== pk && ci.length > 3){
+        inciFreq.set(ci, (inciFreq.get(ci) || 0) + 1);
+        inciTemp.set(ci, { key, item: r });
+      }
     }
+  });
+  inciTemp.forEach((val, k) => {
+    if(inciFreq.get(k) === 1) existingByInci.set(k, val);
   });
 
   const totalBefore = Object.keys(idx).length;
@@ -4165,13 +4185,13 @@ async function processERPInsumosImport(rawList, sourceName){
 
     if(!nombre && !sku) return;
 
-    // 1. Vincular por SKU, Nombre o INCI
+    // 1. Vincular por SKU, Nombre o INCI específico único (nunca por "NA", "Parfum", etc.)
     let match = null;
     if(sku && existingBySku.has(sku.toUpperCase())){
       match = existingBySku.get(sku.toUpperCase());
     } else if(nombre && existingByName.has(priceKey(nombre))){
       match = existingByName.get(priceKey(nombre));
-    } else if(inci && existingByInci.has(priceKey(inci))){
+    } else if(_isValidInciForMatch(inci) && existingByInci.has(priceKey(inci))){
       match = existingByInci.get(priceKey(inci));
     }
 
@@ -4558,7 +4578,7 @@ function rememberPrice(nombre, inci, precio, unidadCosto, densidadMP, proveedor,
     priceDB[kNombre] = targetEntry;
     if(deletedMeta?.insumos) delete deletedMeta.insumos[kNombre];
   }
-  if(kInci && kInci !== kNombre){
+  if(kInci && kInci !== kNombre && _isValidInciForMatch(cleanInci)){
     priceDB[kInci] = Object.assign({}, targetEntry, {
       _isAlias: true,
       canonicalKey: kNombre || primaryKey
