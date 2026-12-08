@@ -896,10 +896,9 @@ select.input{cursor:pointer;appearance:none;
       <p>Inventario de materias primas con códigos SKU listos para el ERP.</p>
     </div>
     <div class="btn-row" style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn btn-primary btn-sm" onclick="sendIngredientsDirectToERP()" id="btn-send-to-erp" title="FormuLab es la fuente de la verdad: Publica y sincroniza el catálogo maestro hacia el ERP en Modo Maestro">📡 Sincronizar hacia ERP (Modo Maestro)</button>
-      <button class="btn btn-erp btn-sm" onclick="exportIngredientsJsonForERP()" title="Descargar JSON maestro oficial para el ERP">⚡ Exportar a ERP (JSON)</button>
+      <button class="btn btn-primary btn-sm" onclick="syncIngredientsFromERP()" id="btn-sync-from-erp" title="Traer compras, precios y stock actualizados desde el ERP de Frescura Natural">🔄 Sincronizar desde ERP</button>
+      <button class="btn btn-erp btn-sm" onclick="exportIngredientsJsonForERP()" title="Descargar JSON de respaldo del catálogo de insumos">⚡ Exportar JSON</button>
       <button class="btn btn-ghost btn-sm" onclick="exportIngredientsCSV()" title="Descargar catálogo en CSV">↓ CSV</button>
-      <button class="btn btn-secondary btn-sm" onclick="syncIngredientsFromERP()" id="btn-sync-from-erp" title="Comparar o consultar catálogo de materias primas del ERP">🔄 Comparar con ERP</button>
       <input type="file" id="import-erp-file" accept=".json,.csv" onchange="importIngredientsFromERPFile(event)" style="display:none">
     </div>
   </div>
@@ -1082,9 +1081,10 @@ select.input{cursor:pointer;appearance:none;
       <label class="fl">Token / API Key del ERP</label>
       <input class="input" type="password" id="erp-api-token" placeholder="Bearer eyJhbGciOi..." style="font-family:var(--fm);font-size:12px">
     </div>
-    <div style="display:flex;gap:8px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-primary btn-sm" onclick="saveErpConfig()">Guardar Configuración ERP</button>
       <button class="btn btn-erp btn-sm" onclick="testErpConnection()">Probar Conexión</button>
+      <button class="btn btn-ghost btn-sm" style="border-color:var(--warn);color:var(--warn)" onclick="sendIngredientsDirectToERP()" id="btn-send-to-erp" title="Avanzado: sobrescribe el catálogo del ERP con el de FormuLab (Modo Maestro)">⚠️ Publicar catálogo hacia ERP (Avanzado)</button>
     </div>
     <div id="erp-sync-feedback" style="font-size:12px;color:var(--muted)"></div>
   </div>
@@ -4417,20 +4417,10 @@ function dismissBackupReminder(){
   localStorage.setItem("cosmolab_last_backup", String(Date.now()));
 }
 
-// Saludo discreto del Asistente de IA (visible 6 segundos, no invasivo)
+// Saludo emergente desactivado: el Asistente FormuLab queda solo como ícono flotante de ayuda
 function showAiGreetingToast(){
   const greeting = document.getElementById("ai-chat-greeting");
-  if(!greeting) return;
-  greeting.style.display = "block";
-  setTimeout(()=>{
-    greeting.style.opacity = "1";
-    greeting.style.transform = "translateX(0)";
-  }, 100);
-  setTimeout(()=>{
-    greeting.style.opacity = "0";
-    greeting.style.transform = "translateX(10px)";
-    setTimeout(()=>{ greeting.style.display = "none"; }, 500);
-  }, 6000);
+  if(greeting) greeting.style.display = "none";
 }
 
 let aiChatHistory = [];
@@ -9125,7 +9115,6 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
       setSaveStatus(`Sincronizado ✓ (${formulas.length} fórmulas)`, "ok");
       // Recordatorio de respaldo periódico (sin descarga automática forzada)
       if(typeof checkBackupReminder === "function") checkBackupReminder();
-      if(typeof showAiGreetingToast === "function") showAiGreetingToast();
       if(typeof handleHashRoute === "function") handleHashRoute();
     }catch(err){
       console.error("Error cargando datos desde Firestore:", err);
