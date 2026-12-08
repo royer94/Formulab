@@ -4494,6 +4494,144 @@ function showAiGreetingToast(){
 }
 
 let aiChatHistory = [];
+let _aiErpSnapshotCache = { ts: 0, data: null };
+
+function clearAiChat(){
+  aiChatHistory = [];
+  const log = document.getElementById("ai-chat-log");
+  if(log) log.innerHTML = "";
+}
+
+async function fetchErpSnapshotForAi(){
+  const now = Date.now();
+  if(_aiErpSnapshotCache.data && (now - _aiErpSnapshotCache.ts) < 60000){
+    return _aiErpSnapshotCache.data;
+  }
+  try{
+    const cfg = await getErpRequestConfig();
+    const res = await fetch(cfg.url, { method: "GET", headers: cfg.headers });
+    if(!res.ok) return null;
+    const data = await res.json();
+    _aiErpSnapshotCache = { ts: now, data };
+    return data;
+  }catch(_e){
+    return null;
+  }
+}
+
+async function buildAiAssistantContext(question){
+  const qNorm = String(question || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const qTokens = qNorm.split(/[^a-z0-9]+/).filter(t => t.length >= 3);
+
+  // 1. Cuenta, fecha y estado del sistema
+  const activeViewEl = document.querySelector(".view.active");
+  const activeView = activeViewEl ? activeViewEl.id.replace("view-", "") : "home";
+  const saveStatusText = document.getElementById("save-status")?.textContent?.trim() || "Desconocido";
+  const userEmail = window.__currentUserEmail || "(sin sesión)";
+  const cloudKB = window.__lastCloudPayloadKB || 0;
+  const hoy = typeof localDateISO === "function" ? localDateISO() : new Date().toISOString().slice(0, 10);
+  const mesActual = hoy.slice(0, 7);
+
+  // 2. Categorías
+  const catNameById = new Map();
+  (categories || []).forEach(c => catNameById.set(String(c.id), c.nombre || c.name || c.id));
+
+  // 3. Inventario de Insumos y Empaques
+  const idx = buildIngredientsIndex();
+  const insList = Object.values(idx);
+  const agotados = insList.filter(i => (Number(i.stock) || 0) <= 0);
+  const bajos = insList.filter(i => (Number(i.stock) || 0) > 0 && (Number(i.stockMin) || 0) > 0 && Number(i.stock) <= Number(i.stockMin));
+
+  const insLines = insList.map(i => {
+    const provs = i.proveedores ? [...i.proveedores].join(", ") : "";
+    const precioStr = (i.precio !== null && i.precio !== undefined) ? `$${i.precio}/${i.unidad || "g"}` : "sin precio";
+    const stkStr = `${i.stock ?? 0}${i.stockMin ? `/min:${i.stockMin}` : ""} ${i.unidadStock || i.unidad || "g"}`;
+    return `- ${i.sku || "-"} | ${i.nombre} | Stock:${stkStr} | Costo:${precioStr}${provs ? ` | Prov:${provs}` : ""}${i.inci ? ` | INCI:${i.inci}` : ""}`;
+  }).join("\n");
+
+  // 4. Fórmulas guardadas (resumen de todas + detalle completo de las relevantes a la pregunta o activa)
+  const formLines = (formulas || []).map(f => {
+    const cat = catNameById.get(String(f.categoriaId)) || "Sin cat";
+    const presStr = Array.isArray(f.presentaciones) && f.presentaciones.length
+      ? " | Pres: " + f.presentaciones.map(p => `${p.nombre || (p.cantidad + p.unidad)} (costo:$${p.costo ?? "?"}, pvp:$${p.pvp ?? "?"})`).join("; ")
+      : "";
+    const kitTag = (Array.isArray(f.subFormulas) && f.subFormulas.length > 0) ? ` [KIT ${f.subFormulas.length} sub]` : "";
+    return `- ${f.nombre}${kitTag} [${cat}] ${f.version || "v1"} | pH:${f.ph || "-"} | LoteRef:${f.loteRef || 1000}g | Costo100g:$${f.costoPer100 ?? "?"} | PVP100g:$${f.pvpPer100 ?? "?"}${presStr}`;
+  }).join("\n");
+
+  // Detalle completo de fórmula activa o fórmulas que coincidan con la pregunta (máx 4)
+  const detailedFormulas = [];
+  const seenFIds = new Set();
+  const pushDetail = (f) => {
+    if(!f || seenFIds.has(String(f.id)) || detailedFormulas.length >= 4) return;
+    seenFIds.add(String(f.id));
+    detailedFormulas.push(f);
+  };
+  if(activeFormula) pushDetail(activeFormula);
+  if(qTokens.length){
+    const scored = (formulas || []).map(f => {
+      const hay = String(`${f.nombre || ""} ${f.descripcion || ""} ${(f.ingredientes || []).map(i => i.nombre + " " + i.inci).join(" ")}`)
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      let score = 0;
+      qTokens.forEach(t => { if(hay.includes(t)) score += (String(f.nombre || "").toLowerCase().includes(t) ? 3 : 1); });
+      return { f, score };
+    }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+    scored.slice(0, 4).forEach(x => pushDetail(x.f));
+  }
+  const detailedText = detailedFormulas.map(f => {
+    const ings = (f.ingredientes || []).map(i =>
+      `  * ${i.nombre} (${i.inci || "-"}) | ${i.porcentaje}% | Fase:${i.fase || "-"} | $${i.precio ?? "?"}/${i.unidadCosto || "g"}`
+    ).join("\n");
+    const pres = (f.presentaciones || []).map(p =>
+      `  * Pres: ${p.nombre || (p.cantidad + " " + p.unidad)} | Empaques: ${[p.envase, p.tapa, p.etiqueta, p.caja].filter(Boolean).join(", ") || "-"} | Costo:$${p.costo ?? "?"} | PVP:$${p.pvp ?? "?"}`
+    ).join("\n");
+    return `### ${f.nombre} (${f.version || "v1"})\nIngredientes:\n${ings || "  (vacío)"}${pres ? `\nPresentaciones:\n${pres}` : ""}`;
+  }).join("\n\n");
+
+  // 5. Registro de Producción
+  const logsSorted = [...(productionLogs || [])].sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")));
+  const pendErp = logsSorted.filter(l => !l.erpSynced).length;
+  const logsMes = logsSorted.filter(l => String(l.fecha || "").startsWith(mesActual));
+  const unidsMes = logsMes.reduce((s, l) => s + (Number(l.unidades) || 0), 0);
+  const costoMes = logsMes.reduce((s, l) => s + (Number(l.costoTotal) || 0), 0);
+  const prodLines = logsSorted.slice(0, 20).map(l =>
+    `- ${l.fecha || "-"} | ${l.loteCode || "-"} | ${l.formulaNombre} | ${l.unidades || 0} u (${l.loteGramos || 0}g) | Costo:$${Math.round(l.costoTotal || 0)} ($${Math.round(l.costoUnitario || 0)}/u) | ERP:${l.erpSynced ? ("OK" + (l.erpProductMatched ? `->${l.erpProductMatched}` : "")) : "PENDIENTE"}`
+  ).join("\n");
+
+  // 6. Consulta en vivo opcional al ERP si el usuario pregunta explícitamente por el ERP
+  let erpLiveSection = "";
+  if(/\b(erp|frescuradmin|sincroniz|extern|servidor|compra|compras|remoto)\b/.test(qNorm)){
+    const erpData = await fetchErpSnapshotForAi();
+    if(erpData){
+      const erpInsumos = erpData.raw_materials || erpData.insumos || [];
+      const erpLotes = erpData.lotes_produccion || [];
+      erpLiveSection = `\n[ERP FRESCURA NATURAL EN VIVO (/api/erp)]\n- Estado: Conectado ✓\n- Insumos en ERP: ${erpInsumos.length}\n- Lotes registrados en ERP: ${erpLotes.length}\n- Última actualización ERP: ${erpData.updated_at || "N/D"}`;
+    } else {
+      erpLiveSection = `\n[ERP FRESCURA NATURAL (/api/erp)]\n- No se pudo consultar en vivo en este instante (puedes probar desde Insumos -> Sincronizar desde ERP).`;
+    }
+  }
+
+  return `[CUENTA Y SISTEMA FORMULAB]
+- Fecha local: ${hoy}
+- Usuario autenticado: ${userEmail}
+- Estado nube Firestore (cosmolab-prod): ${saveStatusText} (${cloudKB} KB / límite 1024 KB)
+- Vista abierta: ${activeView}${activeFormula ? ` | Fórmula activa: ${activeFormula.nombre}` : ""}
+- Sistemas externos integrados:
+  * Firebase Auth + Firestore (respaldo y sincronización multi-dispositivo en users/{uid})
+  * ERP Frescura Natural (frescuradmin.vercel.app vía proxy seguro /api/erp): compras/gastos de insumos en ERP -> Sincronizar desde ERP en FormuLab; fabricación de lotes en FormuLab -> descuenta insumos y suma producto terminado en ERP.
+  * Groq IA (vía /api/groq autenticado)
+${erpLiveSection}
+
+[RESUMEN INVENTARIO INSUMOS (${insList.length} total | ${agotados.length} agotados | ${bajos.length} bajo mínimo)]
+${insLines || "(Sin insumos registrados)"}
+
+[FÓRMULAS GUARDADAS (${(formulas || []).length} total en ${(categories || []).length} categorías)]
+${formLines || "(Sin fórmulas guardadas)"}
+${detailedText ? `\n[DETALLE DE FÓRMULAS RELEVANTES]\n${detailedText}` : ""}
+
+[REGISTRO DE PRODUCCIÓN (${logsSorted.length} lotes totales | ${pendErp} pendientes ERP | Mes ${mesActual}: ${logsMes.length} lotes, ${unidsMes} u, $${Math.round(costoMes)} COP)]
+${prodLines || "(Sin lotes registrados)"}`;
+}
 
 function toggleAiChat(){
   const panel = document.getElementById("ai-chat-panel");
@@ -4520,15 +4658,21 @@ async function sendAiChat(){
   if(!q) return;
   input.value = "";
   aiChatAppend("user", q);
-  const thinking = aiChatAppend("ai", "Pensando…");
+  const thinking = aiChatAppend("ai", "Consultando tus datos…");
   aiChatHistory.push({role:"user", content:q});
 
-  const contexto = `Eres el asistente de FormuLab, la app de formulación cosmética de Frescura Natural Cosméticos.
-Ayuda con preguntas rápidas de formulación, ingredientes cosméticos, INCI, fases (A-Acuosa, B-Oleosa, C-Emulsión, D-Final, E-Activos, F-Sólido), cálculos de porcentajes/lotes, y dudas generales de la app.
-Responde en español, corto y directo (máx. 4-5 líneas salvo que pidan más detalle). No inventes datos de seguridad regulatoria críticos sin aclarar que deben verificarse con fuentes oficiales (IFRA, CIR, INVIMA).`;
+  const liveData = await buildAiAssistantContext(q);
+  const contexto = `Eres el Asistente inteligente de FormuLab (Frescura Natural Cosméticos) con acceso de lectura en tiempo real a la cuenta, inventario de insumos/empaques, fórmulas guardadas, registro de producción y estado del ERP de Frescura Natural.
+
+Reglas:
+- Usa SIEMPRE los datos reales adjuntos abajo para responder preguntas sobre stock, agotados, costos, fórmulas, ingredientes, proveedores, lotes fabricados, cuenta o conexión con el ERP. No inventes cifras ni existencias que no estén en los datos.
+- Si te preguntan si alcanza el stock para fabricar X gramos o X unidades de una fórmula, calcula exactamente el consumo por ingrediente y compáralo contra el stock real del inventario.
+- Responde en español, claro, estructurado y directo. Para dudas regulatorias críticas (IFRA, CIR, INVIMA) aclara que deben verificarse con fuentes oficiales.
+
+${liveData}`;
 
   try{
-    const res = await callGroq(aiChatHistory.slice(-8), contexto, 500);
+    const res = await callGroq(aiChatHistory.slice(-8), contexto, 1100);
     thinking.textContent = res;
     aiChatHistory.push({role:"assistant", content:res});
   }catch(err){
@@ -8846,13 +8990,16 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
   box-shadow:0 4px 14px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;">💬</button>
 
 <div id="ai-chat-panel" style="display:none;position:fixed;bottom:82px;right:20px;z-index:700;
-  width:320px;max-width:90vw;height:420px;max-height:70vh;background:var(--surface);
+  width:370px;max-width:92vw;height:480px;max-height:75vh;background:var(--surface);
   border:1px solid var(--border);border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.4);
   flex-direction:column;overflow:hidden;">
   <div style="padding:10px 14px;background:var(--surface2);border-bottom:1px solid var(--border);
-    display:flex;justify-content:space-between;align-items:center;">
+    display:flex;justify-content:space-between;align-items:center;gap:8px;">
     <strong style="font-family:var(--fh);font-weight:500;font-size:14px;">Asistente FormuLab</strong>
-    <button onclick="toggleAiChat()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;">✕</button>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button onclick="clearAiChat()" title="Limpiar conversación" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;">🗑️</button>
+      <button onclick="toggleAiChat()" title="Cerrar" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;">✕</button>
+    </div>
   </div>
   <div id="ai-chat-log" style="flex:1;overflow-y:auto;padding:10px;font-size:13px;display:flex;flex-direction:column;gap:8px;"></div>
   <div style="padding:8px;border-top:1px solid var(--border);display:flex;gap:6px;">
@@ -9273,9 +9420,13 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
 
   onAuthStateChanged(auth, (user) => {
     if(user){
+      window.__currentUserEmail = user.email || "";
+      window.__currentUserUid = user.uid || "";
       overlay.style.display = "none";
       loadFromFirestore(user.uid);
     } else {
+      window.__currentUserEmail = "";
+      window.__currentUserUid = "";
       overlay.style.display = "flex";
     }
   });
