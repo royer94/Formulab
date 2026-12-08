@@ -6830,9 +6830,21 @@ async function descontarStockLote(){
     renderProductionLogs();
   }
 
+  let erpStatusLine = "Guardado localmente (pendiente sincronizar ERP)";
+  if(erpRes && erpRes.ok){
+    if(erpRes.productMatched && erpRes.isNewBatch && unitsToPackage > 0){
+      erpStatusLine = `Sincronizado ✓ · +${erpRes.unitsAdded || unitsToPackage} u sumadas en ERP a "${erpRes.productMatched}"`;
+    } else if(erpRes.productMatched && !erpRes.isNewBatch){
+      erpStatusLine = `Sincronizado ✓ · Lote ya existía en ERP ("${erpRes.productMatched}", sin duplicar stock)`;
+    } else if(unitsToPackage > 0){
+      erpStatusLine = `Sincronizado (insumos ✓), ⚠️ sin coincidencia de producto terminado en ERP (las ${unitsToPackage} u no se sumaron)`;
+    } else {
+      erpStatusLine = "Sincronizado con el ERP ✓ (lote a granel)";
+    }
+  }
   let finalMsg = `✓ ¡Fabricación del lote ${loteCode} registrada en 🏭 Registro de Producción!\n\n`;
   finalMsg += `• Producto: ${f.nombre}${unitsToPackage > 0 ? ` (${unitsToPackage} u — ${presLabel})` : ` (${g} g a granel)`}\n`;
-  finalMsg += `• Estado ERP: ${erpRes && erpRes.ok ? "Sincronizado con el ERP ✓" : "Guardado localmente (pendiente sincronizar ERP)"}\n\n`;
+  finalMsg += `• Estado ERP: ${erpStatusLine}\n\n`;
   finalMsg += `Se descontaron del inventario (${countMP} MP${countEmpaque > 0 ? ` + ${countEmpaque} empaques` : ""}):\n` + detalleMovimientos.join("\n");
   alert(finalMsg);
 }
@@ -8104,17 +8116,31 @@ async function syncProductionBatchToERP(logIdOrObj, silent = false){
       throw new Error(`HTTP ${res.status} ${res.statusText} ${errText}`.trim());
     }
 
+    const erpData = await res.json().catch(() => ({}));
+    const productMatched = erpData.product_matched || null;
+    const isNewBatch = erpData.is_new_batch !== false;
+    const unitsAdded = productMatched ? (Number(erpData.finished_units_added) || Number(log.unidades) || 0) : 0;
+
     log.erpSynced = true;
     log.erpSyncedAt = new Date().toISOString();
+    log.erpProductMatched = productMatched;
     log.tsUpdated = Date.now();
     persistProductionLogs();
     if(document.getElementById("view-produccion")?.classList.contains("active")){
       renderProductionLogs();
     }
     if(!silent){
-      alert(`✓ Lote ${log.loteCode} (${log.formulaNombre} · ${log.unidades} u) sincronizado exitosamente con el ERP.`);
+      if(productMatched && isNewBatch && (Number(log.unidades) || 0) > 0){
+        alert(`✓ Lote ${log.loteCode} sincronizado con el ERP.\n\n📦 Inventario de producto terminado actualizado:\n• Producto en ERP: "${productMatched}"\n• Unidades sumadas: +${unitsAdded} u`);
+      } else if(productMatched && !isNewBatch){
+        alert(`✓ Lote ${log.loteCode} confirmado en el ERP (ya existía — no se duplicó el stock).\n• Producto vinculado: "${productMatched}"`);
+      } else if((Number(log.unidades) || 0) > 0){
+        alert(`⚠️ Lote ${log.loteCode} registrado en el ERP e insumos actualizados, PERO no encontró coincidencia en Productos del ERP.\n\nLas ${log.unidades} u NO se sumaron al inventario de producto terminado. Verifica que "${log.formulaNombre}" exista en el catálogo de productos del ERP.`);
+      } else {
+        alert(`✓ Lote ${log.loteCode} (${log.formulaNombre} · a granel) sincronizado exitosamente con el ERP.`);
+      }
     }
-    return { ok: true };
+    return { ok: true, productMatched, isNewBatch, unitsAdded };
   }catch(err){
     console.warn("Aviso al sincronizar lote con ERP:", err);
     if(!silent){
