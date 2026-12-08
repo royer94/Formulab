@@ -4522,6 +4522,9 @@ async function fetchErpSnapshotForAi(){
 async function buildAiAssistantContext(question){
   const qNorm = String(question || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const qTokens = qNorm.split(/[^a-z0-9]+/).filter(t => t.length >= 3);
+  const asksAllInv = /\b(inventario|insumo|insumos|stock|agotad|reponer|proveedor|proveedores|empaque|caja|etiqueta|frasco)\b/.test(qNorm);
+  const asksProd = /\b(lote|lotes|produccion|fabricad|mes|pendiente|bmr)\b/.test(qNorm);
+  const asksErp = /\b(erp|frescuradmin|sincroniz|extern|servidor|compra|compras|remoto)\b/.test(qNorm);
 
   // 1. Cuenta, fecha y estado del sistema
   const activeViewEl = document.querySelector(".view.active");
@@ -4532,105 +4535,110 @@ async function buildAiAssistantContext(question){
   const hoy = typeof localDateISO === "function" ? localDateISO() : new Date().toISOString().slice(0, 10);
   const mesActual = hoy.slice(0, 7);
 
-  // 2. Categorías
+  // 2. Categorías e Inventario
   const catNameById = new Map();
   (categories || []).forEach(c => catNameById.set(String(c.id), c.nombre || c.name || c.id));
-
-  // 3. Inventario de Insumos y Empaques
   const idx = buildIngredientsIndex();
   const insList = Object.values(idx);
   const agotados = insList.filter(i => (Number(i.stock) || 0) <= 0);
   const bajos = insList.filter(i => (Number(i.stock) || 0) > 0 && (Number(i.stockMin) || 0) > 0 && Number(i.stock) <= Number(i.stockMin));
 
-  const insLines = insList.map(i => {
-    const provs = i.proveedores ? [...i.proveedores].join(", ") : "";
-    const precioStr = (i.precio !== null && i.precio !== undefined) ? `$${i.precio}/${i.unidad || "g"}` : "sin precio";
-    const stkStr = `${i.stock ?? 0}${i.stockMin ? `/min:${i.stockMin}` : ""} ${i.unidadStock || i.unidad || "g"}`;
-    return `- ${i.sku || "-"} | ${i.nombre} | Stock:${stkStr} | Costo:${precioStr}${provs ? ` | Prov:${provs}` : ""}${i.inci ? ` | INCI:${i.inci}` : ""}`;
-  }).join("\n");
+  const fmtIns = (i) => {
+    const provs = i.proveedores ? [...i.proveedores].slice(0, 2).join("/") : "";
+    const pStr = (i.precio !== null && i.precio !== undefined) ? `$${i.precio}/${i.unidad || "g"}` : "$?";
+    return `${i.nombre}: ${i.stock ?? 0}${i.stockMin ? `(min ${i.stockMin})` : ""} ${i.unidadStock || i.unidad || "g"} | ${pStr}${provs ? ` | ${provs}` : ""}`;
+  };
 
-  // 4. Fórmulas guardadas (resumen de todas + detalle completo de las relevantes a la pregunta o activa)
-  const formLines = (formulas || []).map(f => {
-    const cat = catNameById.get(String(f.categoriaId)) || "Sin cat";
-    const presStr = Array.isArray(f.presentaciones) && f.presentaciones.length
-      ? " | Pres: " + f.presentaciones.map(p => `${p.nombre || (p.cantidad + p.unidad)} (costo:$${p.costo ?? "?"}, pvp:$${p.pvp ?? "?"})`).join("; ")
-      : "";
-    const kitTag = (Array.isArray(f.subFormulas) && f.subFormulas.length > 0) ? ` [KIT ${f.subFormulas.length} sub]` : "";
-    return `- ${f.nombre}${kitTag} [${cat}] ${f.version || "v1"} | pH:${f.ph || "-"} | LoteRef:${f.loteRef || 1000}g | Costo100g:$${f.costoPer100 ?? "?"} | PVP100g:$${f.pvpPer100 ?? "?"}${presStr}`;
-  }).join("\n");
-
-  // Detalle completo de fórmula activa o fórmulas que coincidan con la pregunta (máx 4)
+  // 3. Fórmulas relevantes (activa + máx 2 coincidentes con la pregunta)
   const detailedFormulas = [];
   const seenFIds = new Set();
   const pushDetail = (f) => {
-    if(!f || seenFIds.has(String(f.id)) || detailedFormulas.length >= 4) return;
+    if(!f || seenFIds.has(String(f.id)) || detailedFormulas.length >= 3) return;
     seenFIds.add(String(f.id));
     detailedFormulas.push(f);
   };
   if(activeFormula) pushDetail(activeFormula);
   if(qTokens.length){
     const scored = (formulas || []).map(f => {
-      const hay = String(`${f.nombre || ""} ${f.descripcion || ""} ${(f.ingredientes || []).map(i => i.nombre + " " + i.inci).join(" ")}`)
+      const hay = String(`${f.nombre || ""} ${(f.ingredientes || []).map(i => i.nombre).join(" ")}`)
         .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
       let score = 0;
       qTokens.forEach(t => { if(hay.includes(t)) score += (String(f.nombre || "").toLowerCase().includes(t) ? 3 : 1); });
       return { f, score };
     }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
-    scored.slice(0, 4).forEach(x => pushDetail(x.f));
+    scored.slice(0, 2).forEach(x => pushDetail(x.f));
   }
-  const detailedText = detailedFormulas.map(f => {
-    const ings = (f.ingredientes || []).map(i =>
-      `  * ${i.nombre} (${i.inci || "-"}) | ${i.porcentaje}% | Fase:${i.fase || "-"} | $${i.precio ?? "?"}/${i.unidadCosto || "g"}`
-    ).join("\n");
-    const pres = (f.presentaciones || []).map(p =>
-      `  * Pres: ${p.nombre || (p.cantidad + " " + p.unidad)} | Empaques: ${[p.envase, p.tapa, p.etiqueta, p.caja].filter(Boolean).join(", ") || "-"} | Costo:$${p.costo ?? "?"} | PVP:$${p.pvp ?? "?"}`
-    ).join("\n");
-    return `### ${f.nombre} (${f.version || "v1"})\nIngredientes:\n${ings || "  (vacío)"}${pres ? `\nPresentaciones:\n${pres}` : ""}`;
-  }).join("\n\n");
 
-  // 5. Registro de Producción
+  // Seleccionar insumos relevantes (agotados + bajos + usados en fórmulas relevantes + coincidentes con la pregunta)
+  const selectedIns = new Map();
+  agotados.forEach(i => selectedIns.set(priceKey(i.nombre), i));
+  bajos.forEach(i => selectedIns.set(priceKey(i.nombre), i));
+  detailedFormulas.forEach(f => {
+    (f.ingredientes || []).forEach(ing => {
+      const k = resolveCanonicalInsumoKey(ing.nombre, ing.inci, idx);
+      if(k && idx[k]) selectedIns.set(k, idx[k]);
+    });
+  });
+  if(qTokens.length){
+    insList.forEach(i => {
+      const hay = String(`${i.nombre} ${i.sku || ""} ${i.inci || ""} ${i.proveedores ? [...i.proveedores].join(" ") : ""}`)
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      if(qTokens.some(t => hay.includes(t))) selectedIns.set(priceKey(i.nombre), i);
+    });
+  }
+  if(asksAllInv && selectedIns.size < 45){
+    insList.slice(0, 45).forEach(i => selectedIns.set(priceKey(i.nombre), i));
+  }
+  const insLines = [...selectedIns.values()].slice(0, 45).map(i => `- ${fmtIns(i)}`).join("\n");
+
+  // Índice compacto de todas las fórmulas (solo nombres + categoría + costo/pvp)
+  const formIndexLine = (formulas || []).map(f => {
+    const cat = catNameById.get(String(f.categoriaId)) || "";
+    return `${f.nombre}${cat ? ` [${cat}]` : ""}${f.costoPer100 ? ` ($${f.costoPer100}/100g)` : ""}`;
+  }).join("; ");
+
+  const detailedText = detailedFormulas.map(f => {
+    const ings = (f.ingredientes || []).map(i => {
+      const k = resolveCanonicalInsumoKey(i.nombre, i.inci, idx);
+      const stk = (k && idx[k]) ? ` [Stock:${idx[k].stock ?? 0}${idx[k].unidadStock || "g"}]` : "";
+      return `  * ${i.nombre}: ${i.porcentaje}% ($${i.precio ?? "?"}/${i.unidadCosto || "g"})${stk}`;
+    }).join("\n");
+    const pres = (f.presentaciones || []).map(p =>
+      `  * ${p.nombre || (p.cantidad + p.unidad)}: costo $${p.costo ?? "?"}, PVP $${p.pvp ?? "?"}`
+    ).join("\n");
+    return `### ${f.nombre} (pH:${f.ph || "-"}, LoteRef:${f.loteRef || 1000}g)\n${ings}${pres ? `\nPresentaciones:\n${pres}` : ""}`;
+  }).join("\n");
+
+  // 4. Registro de Producción compacto
   const logsSorted = [...(productionLogs || [])].sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")));
   const pendErp = logsSorted.filter(l => !l.erpSynced).length;
   const logsMes = logsSorted.filter(l => String(l.fecha || "").startsWith(mesActual));
   const unidsMes = logsMes.reduce((s, l) => s + (Number(l.unidades) || 0), 0);
   const costoMes = logsMes.reduce((s, l) => s + (Number(l.costoTotal) || 0), 0);
-  const prodLines = logsSorted.slice(0, 20).map(l =>
-    `- ${l.fecha || "-"} | ${l.loteCode || "-"} | ${l.formulaNombre} | ${l.unidades || 0} u (${l.loteGramos || 0}g) | Costo:$${Math.round(l.costoTotal || 0)} ($${Math.round(l.costoUnitario || 0)}/u) | ERP:${l.erpSynced ? ("OK" + (l.erpProductMatched ? `->${l.erpProductMatched}` : "")) : "PENDIENTE"}`
+  const prodLines = logsSorted.slice(0, asksProd ? 12 : 6).map(l =>
+    `- ${l.fecha || "-"} | ${l.loteCode || "-"} | ${l.formulaNombre} | ${l.unidades || 0}u | $${Math.round(l.costoTotal || 0)} | ERP:${l.erpSynced ? "OK" : "PEND"}`
   ).join("\n");
 
-  // 6. Consulta en vivo opcional al ERP si el usuario pregunta explícitamente por el ERP
+  // 5. ERP en vivo opcional
   let erpLiveSection = "";
-  if(/\b(erp|frescuradmin|sincroniz|extern|servidor|compra|compras|remoto)\b/.test(qNorm)){
+  if(asksErp){
     const erpData = await fetchErpSnapshotForAi();
     if(erpData){
       const erpInsumos = erpData.raw_materials || erpData.insumos || [];
       const erpLotes = erpData.lotes_produccion || [];
-      erpLiveSection = `\n[ERP FRESCURA NATURAL EN VIVO (/api/erp)]\n- Estado: Conectado ✓\n- Insumos en ERP: ${erpInsumos.length}\n- Lotes registrados en ERP: ${erpLotes.length}\n- Última actualización ERP: ${erpData.updated_at || "N/D"}`;
-    } else {
-      erpLiveSection = `\n[ERP FRESCURA NATURAL (/api/erp)]\n- No se pudo consultar en vivo en este instante (puedes probar desde Insumos -> Sincronizar desde ERP).`;
+      erpLiveSection = `\n[ERP EN VIVO (/api/erp)] Conectado ✓ | ${erpInsumos.length} insumos | ${erpLotes.length} lotes | Act: ${erpData.updated_at || "N/D"}`;
     }
   }
 
-  return `[CUENTA Y SISTEMA FORMULAB]
-- Fecha local: ${hoy}
-- Usuario autenticado: ${userEmail}
-- Estado nube Firestore (cosmolab-prod): ${saveStatusText} (${cloudKB} KB / límite 1024 KB)
-- Vista abierta: ${activeView}${activeFormula ? ` | Fórmula activa: ${activeFormula.nombre}` : ""}
-- Sistemas externos integrados:
-  * Firebase Auth + Firestore (respaldo y sincronización multi-dispositivo en users/{uid})
-  * ERP Frescura Natural (frescuradmin.vercel.app vía proxy seguro /api/erp): compras/gastos de insumos en ERP -> Sincronizar desde ERP en FormuLab; fabricación de lotes en FormuLab -> descuenta insumos y suma producto terminado en ERP.
-  * Groq IA (vía /api/groq autenticado)
-${erpLiveSection}
+  const fullText = `[CUENTA] ${userEmail} | Fecha: ${hoy} | Vista: ${activeView} | Nube: ${saveStatusText} (${cloudKB}KB/1024KB) | ERP: frescuradmin.vercel.app vía /api/erp${erpLiveSection}
+[INVENTARIO: ${insList.length} insumos | ${agotados.length} agotados | ${bajos.length} bajo min]
+${insLines || "(sin datos)"}
+[FÓRMULAS (${(formulas || []).length})]: ${formIndexLine || "(ninguna)"}
+${detailedText ? `[DETALLE RELEVANTE]\n${detailedText}` : ""}
+[PRODUCCIÓN: ${logsSorted.length} lotes | ${pendErp} pend. ERP | ${mesActual}: ${logsMes.length} lotes, ${unidsMes}u, $${Math.round(costoMes)}]
+${prodLines || "(sin lotes)"}`;
 
-[RESUMEN INVENTARIO INSUMOS (${insList.length} total | ${agotados.length} agotados | ${bajos.length} bajo mínimo)]
-${insLines || "(Sin insumos registrados)"}
-
-[FÓRMULAS GUARDADAS (${(formulas || []).length} total en ${(categories || []).length} categorías)]
-${formLines || "(Sin fórmulas guardadas)"}
-${detailedText ? `\n[DETALLE DE FÓRMULAS RELEVANTES]\n${detailedText}` : ""}
-
-[REGISTRO DE PRODUCCIÓN (${logsSorted.length} lotes totales | ${pendErp} pendientes ERP | Mes ${mesActual}: ${logsMes.length} lotes, ${unidsMes} u, $${Math.round(costoMes)} COP)]
-${prodLines || "(Sin lotes registrados)"}`;
+  return fullText.length > 7500 ? fullText.slice(0, 7500) + "\n...(resumido)" : fullText;
 }
 
 function toggleAiChat(){
@@ -4672,7 +4680,7 @@ Reglas:
 ${liveData}`;
 
   try{
-    const res = await callGroq(aiChatHistory.slice(-8), contexto, 1100);
+    const res = await callGroq(aiChatHistory.slice(-6), contexto, 700);
     thinking.textContent = res;
     aiChatHistory.push({role:"assistant", content:res});
   }catch(err){
@@ -4845,20 +4853,29 @@ async function callGroq(messages, system, maxTokens=1500){
       headers: Object.assign({"Content-Type":"application/json"}, authHeaders),
       body:JSON.stringify({ messages, system, maxTokens })
     });
-    if (!res.ok){ const e=await res.json().catch(()=>({})); throw new Error(e?.error||"HTTP "+res.status); }
+    if (!res.ok){
+      const e=await res.json().catch(()=>({}));
+      const err = new Error(e?.error||"HTTP "+res.status);
+      err.status = res.status;
+      throw err;
+    }
     const d = await res.json();
     return d.content||"";
   }
   try{
     return await attempt();
   }catch(err){
+    // No reintentar errores definitivos (400/401/413/429) para no duplicar consumo/rate-limit
+    if(err && [400, 401, 403, 413, 429].includes(err.status)){
+      throw new Error(err.message || "Error del servicio de IA (HTTP " + err.status + ")");
+    }
     // Un reintento automático ante timeouts/errores transitorios
     try{
       return await attempt();
     }catch(err2){
       const msg = /fetch|network|failed to fetch/i.test(err2.message)
         ? "No se pudo conectar con el servicio de IA. Revisa tu conexión e intenta de nuevo."
-        : "El servicio de IA no respondió correctamente. Intenta de nuevo en un momento.";
+        : ("Error de IA: " + (err2.message || "El servicio no respondió correctamente."));
       throw new Error(msg);
     }
   }
