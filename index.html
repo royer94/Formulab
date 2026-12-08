@@ -489,6 +489,7 @@ select.input{cursor:pointer;appearance:none;
     </div>
     <button class="nav-item" data-view="settings" onclick="showView('settings')">⚙️ Ajustes & Integraciones</button>
     <button class="nav-item" id="theme-toggle-btn" onclick="toggleTheme()">🌙 Modo claro</button>
+    <button class="nav-item" id="logout-btn" onclick="logoutUser()" style="color:var(--muted)" title="Cerrar sesión en este dispositivo">🚪 Cerrar sesión</button>
   </nav>
   <div style="margin-top:auto;padding:16px 0 8px;display:flex;justify-content:center">
   <svg width="90" height="100" viewBox="0 0 90 100" xmlns="http://www.w3.org/2000/svg" opacity=".55">
@@ -618,7 +619,13 @@ select.input{cursor:pointer;appearance:none;
 
 <!-- EDITOR -->
 <div id="view-editor" class="view">
-  <div class="page-header"><h1 id="editor-title">Nueva fórmula</h1></div>
+  <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <h1 id="editor-title">Nueva fórmula</h1>
+    <div style="display:flex;align-items:center;gap:8px">
+      <button class="btn btn-ghost btn-sm" onclick="cancelEdit()">Cancelar</button>
+      <button class="btn btn-primary btn-sm" id="btn-save-top" onclick="saveFormula()" disabled>Guardar fórmula</button>
+    </div>
+  </div>
   <div class="editor">
     <input class="input title-input" id="f-nombre" placeholder="Nombre de la fórmula" oninput="updateSaveBtn()">
 
@@ -1836,18 +1843,35 @@ const COSMETIC_DENSITIES = [
   { keys: ["vitamina e", "tocoferol", "tocopherol", "tocopheryl acetate"], density: 0.950 }
 ];
 
+const _SORTED_DENSITY_RULES = COSMETIC_DENSITIES.flatMap(entry =>
+  entry.keys.map(k => ({
+    normKey: k.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(),
+    density: entry.density
+  }))
+).sort((a, b) => b.normKey.length - a.normKey.length);
+
+const _FATTY_ALCOHOL_RE = /\b(cetilico|cetearilico|estearilico|behenilico|miristilico|laurilico|cetyl|cetearyl|stearyl|behenyl|myristyl|lauryl)\b/;
+
 function getPreloadedDensity(nombre, inci){
-  const target = (String(nombre||"") + " " + String(inci||"")).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const target = (String(nombre||"") + " " + String(inci||"")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   if(!target.trim()) return null;
-  for(const entry of COSMETIC_DENSITIES){
-    for(const key of entry.keys){
-      const normKey = key.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-      if(target.includes(normKey)){
-        return entry.density;
-      }
+  for(const rule of _SORTED_DENSITY_RULES){
+    if(rule.normKey === "alcohol" && _FATTY_ALCOHOL_RE.test(target)) continue;
+    const escaped = rule.normKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`);
+    if(re.test(target)){
+      return rule.density;
     }
   }
   return null;
+}
+
+function localDateISO(d){
+  const dt = d instanceof Date ? d : (d ? new Date(d) : new Date());
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const day = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 function generateSKU(nombre, fase, unidad){
@@ -2901,7 +2925,7 @@ function exportShoppingListCSV(){
   const blob = new Blob(["\uFEFF" + lines.join("\n")], {type:"text/csv;charset=utf-8"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `lista_compras_insumos_${new Date().toISOString().slice(0,10)}.csv`;
+  a.download = `lista_compras_insumos_${localDateISO()}.csv`;
   a.click();
 }
 
@@ -3606,7 +3630,7 @@ function exportIngredientsCSV(){
   });
   const blob = new Blob(["\uFEFF"+lines.join("\n")], {type:"text/csv;charset=utf-8"});
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-  a.download = `insumos_catalogo_erp_${new Date().toISOString().slice(0,10)}.csv`; a.click();
+  a.download = `insumos_catalogo_erp_${localDateISO()}.csv`; a.click();
 }
 
 // Exporta catálogo completo en JSON estandarizado para APIs de ERPs (Odoo, Siigo, Alegra, SAP)
@@ -3640,7 +3664,7 @@ function exportIngredientsJsonForERP(){
   const blob = new Blob([JSON.stringify(payload, null, 2)], {type:"application/json;charset=utf-8"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `catalogo_insumos_erp_${new Date().toISOString().slice(0,10)}.json`;
+  a.download = `catalogo_insumos_erp_${localDateISO()}.json`;
   a.click();
 }
 
@@ -3649,6 +3673,65 @@ function exportFormulaBOM(id){
   const f = formulas.find(x => String(x.id) === String(id));
   if(!f) return;
   const idx = buildIngredientsIndex();
+  const mapComponent = (i, index, batchRefG) => {
+    const key = resolveCanonicalInsumoKey(i.nombre, i.inci, idx) || priceKey(i.nombre || i.inci);
+    const ref = idx[key] || priceDB[key] || {};
+    const pct = parseFloat(i.porcentaje) || 0;
+    const batchGrams = ((pct / 100) * batchRefG);
+    const dens = i.densidadMP || ref.densidadMP || getPreloadedDensity(i.nombre, i.inci) || 1.0;
+    return {
+      line_number: index + 1,
+      sku: ref.sku || generateSKU(i.nombre || i.inci, i.fase),
+      item_name: i.nombre || i.inci,
+      inci_name: i.inci || "",
+      phase: i.fase || "",
+      percentage: pct,
+      ...(i.subFormulaNombre ? { sub_formula: i.subFormulaNombre, sub_formula_pct: i.subFormulaPct ?? pct } : {}),
+      quantity_per_batch_g: Math.round(batchGrams * 1000) / 1000,
+      quantity_per_batch_ml: Math.round((batchGrams / dens) * 1000) / 1000,
+      density_g_ml: dens,
+      supplier: i.proveedor || [...(ref.proveedores||[])].join(", ") || ref.proveedor || "",
+      unit_cost: (i.precio!==null&&i.precio!==undefined&&i.precio!=="") ? parseFloat(i.precio) : (ref.precio ? parseFloat(ref.precio) : 0),
+      cost_unit: i.unidadCosto || ref.unidad || ref.unidadCosto || "g"
+    };
+  };
+  const loteRef = f.loteRef || 1000;
+  const presentations = (f.presentaciones || []).map(p => {
+    const pkgMaterials = ['envase', 'tapa', 'etiqueta', 'caja']
+      .filter(comp => p[comp] && p[comp].trim())
+      .map(comp => {
+        const compName = p[comp].trim();
+        const k = resolveCanonicalInsumoKey(compName, "", idx) || priceKey(compName);
+        const ref = idx[k] || priceDB[k] || {};
+        return {
+          role: comp,
+          sku: ref.sku || generateSKU(compName, "Empaque", "u"),
+          item_name: ref.nombre || compName,
+          quantity_per_unit: 1,
+          unit: "u",
+          unit_cost: (ref.precio !== null && ref.precio !== undefined) ? parseFloat(ref.precio) : 0
+        };
+      });
+    return {
+      name: p.nombre || `${p.cantidad} ${p.unidad}`,
+      quantity: parseFloat(p.cantidad) || 0,
+      unit: p.unidad || "g",
+      bulk_cost: p.costoBulk ?? null,
+      packaging_cost: p.costoEmpaque ?? null,
+      total_unit_cost: p.costo ?? null,
+      suggested_pvp: p.pvp ?? null,
+      packaging_materials: pkgMaterials
+    };
+  });
+  const subFormulas = Array.isArray(f.subFormulas) && f.subFormulas.length > 1
+    ? f.subFormulas.map(sub => ({
+        id: sub.id || "",
+        name: sub.nombre || "Componente",
+        unit_weight_g: parseFloat(sub.pesoG) || 100,
+        components: (sub.ingredientes || []).map((i, idx2) => mapComponent(i, idx2, parseFloat(sub.pesoG) || 100))
+      }))
+    : [];
+
   const bom = {
     company: "Frescura Natural Cosméticos",
     document_type: "Bill_of_Materials_BOM",
@@ -3656,30 +3739,13 @@ function exportFormulaBOM(id){
     finished_product_name: f.nombre,
     version: f.version || "v1.0",
     status: f.status || "borrador",
-    standard_batch_size_g: f.loteRef || 1000,
+    standard_batch_size_g: loteRef,
     finished_density_g_ml: f.densidad || 1.0,
     ph_target: f.ph || "",
-    components: (f.ingredientes || []).map((i, index) => {
-      const key = priceKey(i.nombre || i.inci);
-      const ref = idx[key] || {};
-      const pct = parseFloat(i.porcentaje) || 0;
-      const batchGrams = ((pct / 100) * (f.loteRef || 1000));
-      const dens = i.densidadMP || ref.densidadMP || getPreloadedDensity(i.nombre, i.inci) || 1.0;
-      return {
-        line_number: index + 1,
-        sku: ref.sku || generateSKU(i.nombre || i.inci, i.fase),
-        item_name: i.nombre || i.inci,
-        inci_name: i.inci || "",
-        phase: i.fase || "",
-        percentage: pct,
-        quantity_per_batch_g: Math.round(batchGrams * 1000) / 1000,
-        quantity_per_batch_ml: Math.round((batchGrams / dens) * 1000) / 1000,
-        density_g_ml: dens,
-        supplier: i.proveedor || [...(ref.proveedores||[])].join(", ") || "",
-        unit_cost: (i.precio!==null&&i.precio!==undefined&&i.precio!=="") ? parseFloat(i.precio) : (ref.precio ? parseFloat(ref.precio) : 0),
-        cost_unit: i.unidadCosto || ref.unidad || "g"
-      };
-    }),
+    is_kit: subFormulas.length > 1,
+    components: (f.ingredientes || []).map((i, index) => mapComponent(i, index, loteRef)),
+    ...(subFormulas.length > 1 ? { sub_formulas: subFormulas } : {}),
+    presentations,
     procedure_summary: (f.procedimiento || []).map(p => typeof p === "string" ? p : p.texto || ""),
     cost_summary: {
       costo_por_100g: f.costoPer100 || null,
@@ -3691,7 +3757,7 @@ function exportFormulaBOM(id){
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   const cleanName = f.nombre.toLowerCase().replace(/[^a-z0-9]/g, "_");
-  a.download = `BOM_${cleanName}_${new Date().toISOString().slice(0,10)}.json`;
+  a.download = `BOM_${cleanName}_${localDateISO()}.json`;
   a.click();
 }
 
@@ -3716,25 +3782,37 @@ function downloadFormulaCSV(id){
     return;
   }
   const esc2 = s => `"${String(s ?? "").replace(/"/g, '""')}"`;
-  const header = ["Nombre Comercial", "INCI", "Porcentaje (%)"];
+  const isKit = Array.isArray(f.subFormulas) && f.subFormulas.length > 1;
+  const header = isKit
+    ? ["Sub-fórmula", "Peso Sub-fórmula (g)", "Nombre Comercial", "INCI", "% en Sub-fórmula", "% en Kit"]
+    : ["Nombre Comercial", "INCI", "Porcentaje (%)"];
   const lines = [header.join(",")];
 
   let totalPct = 0;
   (f.ingredientes || []).forEach(i => {
     const pct = parseFloat(i.porcentaje) || 0;
     totalPct += pct;
-    lines.push([
-      esc2(i.nombre || ""),
-      esc2(i.inci || ""),
-      pct
-    ].join(","));
+    if(isKit){
+      lines.push([
+        esc2(i.subFormulaNombre || "Componente"),
+        parseFloat(i.subFormulaPesoG) || 0,
+        esc2(i.nombre || ""),
+        esc2(i.inci || ""),
+        parseFloat(i.subFormulaPct ?? pct) || 0,
+        pct
+      ].join(","));
+    } else {
+      lines.push([
+        esc2(i.nombre || ""),
+        esc2(i.inci || ""),
+        pct
+      ].join(","));
+    }
   });
 
-  lines.push([
-    esc2("Total"),
-    esc2(""),
-    Math.round(totalPct * 100) / 100
-  ].join(","));
+  lines.push(isKit
+    ? [esc2("Total"), "", esc2(""), esc2(""), "", Math.round(totalPct * 100) / 100].join(",")
+    : [esc2("Total"), esc2(""), Math.round(totalPct * 100) / 100].join(","));
 
   const blob = new Blob(["\uFEFF" + lines.join("\n")], {type: "text/csv;charset=utf-8"});
   const a = document.createElement("a");
@@ -3807,47 +3885,70 @@ function saveErpConfig(){
   }
 }
 
+// Helper centralizado de configuración ERP:
+// Por defecto usa el proxy seguro /api/erp en Vercel (con token guardado en variables de entorno del servidor).
+// Si el usuario configura una URL externa distinta en Ajustes (ej. webhook n8n/Zapier), se usa esa URL directamente.
+async function getErpRequestConfig(overrideUrl, overrideToken){
+  const rawSavedUrl = (overrideUrl !== undefined ? overrideUrl : (localStorage.getItem("cosmolab_erp_url") || "")).trim();
+  const rawSavedToken = (overrideToken !== undefined ? overrideToken : (localStorage.getItem("cosmolab_erp_token") || "")).trim();
+  const isDefaultFnc = !rawSavedUrl || rawSavedUrl === "/api/erp" || rawSavedUrl.includes("frescuradmin.vercel.app") || rawSavedUrl.includes("frescuranaturalcosmeticos.com");
+
+  if(isDefaultFnc){
+    const authHeaders = (typeof window.__getAuthHeaders === "function") ? await window.__getAuthHeaders() : {};
+    return {
+      url: "/api/erp",
+      isProxy: true,
+      headers: Object.assign({ "Accept": "application/json" }, authHeaders)
+    };
+  }
+
+  const headers = { "Accept": "application/json" };
+  if(rawSavedToken){
+    headers["Authorization"] = rawSavedToken.startsWith("Bearer ") ? rawSavedToken : `Bearer ${rawSavedToken}`;
+    headers["X-ERP-Token"] = rawSavedToken.replace(/^Bearer\s+/i, "");
+  }
+  return { url: rawSavedUrl, isProxy: false, headers };
+}
+
 function loadErpConfigToUI(){
   const urlInput = document.getElementById("erp-api-url");
   const tokenInput = document.getElementById("erp-api-token");
-  const defaultUrl = "https://frescuradmin.vercel.app/api/insumos.php";
-  const defaultToken = "FN-ERP-PUBLISH-2026";
-  const savedUrl = localStorage.getItem("cosmolab_erp_url");
-  if(urlInput) urlInput.value = (savedUrl && !savedUrl.includes("frescuranaturalcosmeticos.com")) ? savedUrl : defaultUrl;
-  if(tokenInput) tokenInput.value = localStorage.getItem("cosmolab_erp_token") || defaultToken;
+  const savedUrl = (localStorage.getItem("cosmolab_erp_url") || "").trim();
+  const isDefaultFnc = !savedUrl || savedUrl === "/api/erp" || savedUrl.includes("frescuradmin.vercel.app") || savedUrl.includes("frescuranaturalcosmeticos.com");
+  if(urlInput){
+    urlInput.value = isDefaultFnc ? "/api/erp" : savedUrl;
+    urlInput.placeholder = "/api/erp (Proxy seguro ERP Frescura Natural)";
+  }
+  if(tokenInput){
+    tokenInput.value = isDefaultFnc ? "" : (localStorage.getItem("cosmolab_erp_token") || "");
+    tokenInput.placeholder = isDefaultFnc ? "Gestionado de forma segura en el servidor (Vercel)" : "Bearer eyJhbGciOi...";
+  }
 }
 
 async function testErpConnection(){
-  const url = document.getElementById("erp-api-url")?.value.trim();
-  const token = document.getElementById("erp-api-token")?.value.trim();
+  const inputUrl = document.getElementById("erp-api-url")?.value.trim();
+  const inputToken = document.getElementById("erp-api-token")?.value.trim();
   const feedback = document.getElementById("erp-sync-feedback");
-  if(!url){ alert("Por favor ingresa la URL del endpoint del ERP."); return; }
   if(feedback){ feedback.textContent = "Probando conexión con el ERP..."; feedback.style.color = "var(--muted)"; }
   try{
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { "Authorization": token.startsWith("Bearer ") ? token : `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({ ping: true, source: "FormuLab ERP Connector", timestamp: Date.now() })
+    const cfg = await getErpRequestConfig(inputUrl, inputToken);
+    const pingUrl = cfg.isProxy ? "/api/erp?ping=1" : cfg.url;
+    const res = await fetch(pingUrl, {
+      method: "GET",
+      headers: cfg.headers
     });
     if(res.ok || res.status === 200 || res.status === 201 || res.status === 204){
       if(feedback){ feedback.textContent = `✓ Conexión exitosa con el ERP (Status HTTP ${res.status}).`; feedback.style.color = "var(--accent)"; }
     } else {
-      if(feedback){ feedback.textContent = `⚠ El ERP respondió con estado HTTP ${res.status}.`; feedback.style.color = "var(--warn)"; }
+      const errData = await res.json().catch(() => ({}));
+      if(feedback){ feedback.textContent = `⚠ El ERP respondió HTTP ${res.status}${errData.error ? `: ${errData.error}` : ""}.`; feedback.style.color = "var(--warn)"; }
     }
   }catch(err){
-    if(feedback){ feedback.textContent = `⚠ Error al conectar: ${err.message}. Asegúrate de habilitar CORS en el ERP o usa un Webhook (n8n/Zapier).`; feedback.style.color = "var(--danger)"; }
+    if(feedback){ feedback.textContent = `⚠ Error al conectar: ${err.message}.`; feedback.style.color = "var(--danger)"; }
   }
 }
 
 async function sendIngredientsDirectToERP(){
-  const defaultUrl = "https://frescuradmin.vercel.app/api/insumos.php";
-  const defaultToken = "FN-ERP-PUBLISH-2026";
-  const savedUrl = localStorage.getItem("cosmolab_erp_url");
-  const url = (savedUrl && !savedUrl.includes("frescuranaturalcosmeticos.com")) ? savedUrl : (document.getElementById("erp-api-url")?.value.trim() || defaultUrl);
-  const token = localStorage.getItem("cosmolab_erp_token") || document.getElementById("erp-api-token")?.value.trim() || defaultToken;
   const idx = buildIngredientsIndex();
   const items = Object.entries(idx).map(([key, r]) => ({
     sku: r.sku || key,
@@ -3870,16 +3971,18 @@ async function sendIngredientsDirectToERP(){
     min_stock: parseFloat(r.stockMin) || 0,
     stock_unit: r.unidadStock || r.unidad || "g"
   }));
+  if(!items.length){
+    alert("No hay insumos en el catálogo para sincronizar con el ERP.");
+    return;
+  }
+  if(!confirm(`⚠️ SINCRONIZACIÓN MAESTRA CON EL ERP\n\nSe enviarán ${items.length} insumo(s) en modo REEMPLAZO (Modo Maestro) hacia el ERP de Frescura Natural.\n\n¿Deseas continuar y actualizar el catálogo del ERP?`)){
+    return;
+  }
   try{
-    const res = await fetch(url, {
+    const cfg = await getErpRequestConfig();
+    const res = await fetch(cfg.url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? {
-          "Authorization": token.startsWith("Bearer ") ? token : `Bearer ${token}`,
-          "X-ERP-Token": token.replace(/^Bearer\s+/i, "")
-        } : {})
-      },
+      headers: Object.assign({ "Content-Type": "application/json" }, cfg.headers),
       body: JSON.stringify({
         raw_materials: items,
         insumos: items,
@@ -3894,10 +3997,11 @@ async function sendIngredientsDirectToERP(){
       const data = await res.json().catch(() => ({}));
       alert(`✓ ¡Sincronización Maestra Exitosa!\n\nFormuLab envió sus ${items.length} insumos (con precios y stock actual) al ERP en Modo Maestro.\n${data.message || 'El catálogo del ERP ha sido actualizado como reflejo exacto de FormuLab.'}`);
     } else {
-      alert(`⚠ El ERP devolvió error HTTP ${res.status}.`);
+      const errData = await res.json().catch(() => ({}));
+      alert(`⚠ El ERP devolvió error HTTP ${res.status}${errData.error ? `: ${errData.error}` : ""}.`);
     }
   }catch(err){
-    alert(`⚠ Error al contactar con el ERP: ${err.message}. Si el ERP no permite llamadas desde el navegador (CORS), puedes usar la descarga JSON.`);
+    alert(`⚠ Error al contactar con el ERP: ${err.message}. Si el ERP no responde, puedes usar la descarga JSON.`);
   }
 }
 
@@ -3906,28 +4010,23 @@ async function syncIngredientsFromERP(){
   const btn = document.getElementById("btn-sync-from-erp");
   const origBtnText = btn ? btn.textContent : "🔄 Comparar con ERP";
   if(btn){ btn.disabled = true; btn.textContent = "⏳ Conectando al ERP..."; }
-  const savedUrl = localStorage.getItem("cosmolab_erp_url");
-  const url = (savedUrl && !savedUrl.includes("frescuranaturalcosmeticos.com")) ? savedUrl : "https://frescuradmin.vercel.app/api/insumos.php";
-  const token = localStorage.getItem("cosmolab_erp_token") || "FN-ERP-PUBLISH-2026";
   try{
-    const res = await fetch(url, {
+    const cfg = await getErpRequestConfig();
+    const res = await fetch(cfg.url, {
       method: "GET",
-      headers: {
-        "Accept": "application/json",
-        ...(token ? {
-          "Authorization": token.startsWith("Bearer ") ? token : `Bearer ${token}`,
-          "X-ERP-Token": token.replace(/^Bearer\s+/i, "")
-        } : {})
-      }
+      headers: cfg.headers
     });
-    if(!res.ok) throw new Error(`HTTP ${res.status} (${res.statusText})`);
+    if(!res.ok){
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(`HTTP ${res.status}${errData.error ? ` — ${errData.error}` : ""}`);
+    }
     const data = await res.json();
     const rawList = data.raw_materials || data.insumos || (Array.isArray(data) ? data : []);
     if(!rawList.length){
       alert("La API del ERP respondió, pero no devolvió ninguna materia prima en el listado.");
       return;
     }
-    processERPInsumosImport(rawList, "API ERP (" + url + ")");
+    processERPInsumosImport(rawList, cfg.isProxy ? "API ERP Frescura Natural (/api/erp)" : "API ERP (" + cfg.url + ")");
   }catch(err){
     console.warn("No se pudo conectar a la API del ERP directamente:", err);
     if(confirm(`No se pudo conectar automáticamente con la API del ERP (${err.message}).\n\n¿Deseas seleccionar el archivo JSON o CSV exportado desde tu ERP para cargarlo manualmente?`)){
@@ -4529,9 +4628,10 @@ function costoAGramo(precio, unidad, densidadMP){
 // ═══════════════════════════════════════════════
 async function callGroq(messages, system, maxTokens=1500){
   async function attempt(){
+    const authHeaders = (typeof window.__getAuthHeaders === "function") ? await window.__getAuthHeaders() : {};
     const res = await fetch("/api/groq",{
       method:"POST",
-      headers:{"Content-Type":"application/json"},
+      headers: Object.assign({"Content-Type":"application/json"}, authHeaders),
       body:JSON.stringify({ messages, system, maxTokens })
     });
     if (!res.ok){ const e=await res.json().catch(()=>({})); throw new Error(e?.error||"HTTP "+res.status); }
@@ -5396,7 +5496,13 @@ function updatePct(){
   if(panel&&txt){ if(uniqueInci.length){ txt.textContent=uniqueInci.join(", "); panel.style.display="block"; } else panel.style.display="none"; }
 }
 
-function updateSaveBtn(){ document.getElementById("btn-save").disabled=!document.getElementById("f-nombre").value.trim(); }
+function updateSaveBtn(){
+  const dis = !document.getElementById("f-nombre").value.trim();
+  const b1 = document.getElementById("btn-save");
+  const b2 = document.getElementById("btn-save-top");
+  if(b1) b1.disabled = dis;
+  if(b2) b2.disabled = dis;
+}
 
 function getIngredientes(){
   const subs = getSubFormulasFromEditor();
@@ -6557,7 +6663,7 @@ async function descontarStockLote(){
 
   const nowTs = Date.now();
   const detalleMovimientos = [];
-  const consumedItems = [];
+  const consumedMap = new Map();
   let countMP = 0;
 
   f.ingredientes.forEach(i => {
@@ -6600,18 +6706,28 @@ async function descontarStockLote(){
       }
     });
 
+    const itemSku = p.sku || rawIdx.sku || generateSKU(p.nombre || i.nombre || i.inci, p.fase || rawIdx.fase || i.fase || "A");
     const cantRedondeada = Math.round(gastoEnUnidad * 100) / 100;
-    detalleMovimientos.push(`• ${p.nombre || i.nombre || i.inci}: -${cantRedondeada} ${uStock} (${prevStock} → ${newStock} ${uStock})`);
-    consumedItems.push({
-      tipo: "MP",
-      nombre: p.nombre || i.nombre || i.inci,
-      inci: p.inci || i.inci || "",
-      cantidadDescontada: cantRedondeada,
-      unidad: uStock,
-      gramos: Math.round(gr * 100) / 100,
-      stockAnterior: prevStock,
-      stockNuevo: newStock
-    });
+    const grRedondeado = Math.round(gr * 100) / 100;
+    const mapKey = "MP::" + (targetKey || itemSku);
+    if(consumedMap.has(mapKey)){
+      const existing = consumedMap.get(mapKey);
+      existing.cantidadDescontada = Math.round((existing.cantidadDescontada + cantRedondeada) * 100) / 100;
+      existing.gramos = Math.round((existing.gramos + grRedondeado) * 100) / 100;
+      existing.stockNuevo = newStock;
+    } else {
+      consumedMap.set(mapKey, {
+        tipo: "MP",
+        sku: itemSku,
+        nombre: p.nombre || i.nombre || i.inci,
+        inci: p.inci || i.inci || "",
+        cantidadDescontada: cantRedondeada,
+        unidad: uStock,
+        gramos: grRedondeado,
+        stockAnterior: prevStock,
+        stockNuevo: newStock
+      });
+    }
     countMP++;
   });
 
@@ -6649,20 +6765,34 @@ async function descontarStockLote(){
         }
       });
 
-      detalleMovimientos.push(`• 📦 ${p.nombre || item.nombre}: -${unitsToPackage} ${uStock} (${prevStock} → ${newStock} ${uStock})`);
-      consumedItems.push({
-        tipo: "EMPAQUE",
-        rolEmpaque: item.tipo || "Empaque",
-        nombre: p.nombre || item.nombre,
-        inci: "",
-        cantidadDescontada: unitsToPackage,
-        unidad: uStock,
-        stockAnterior: prevStock,
-        stockNuevo: newStock
-      });
+      const itemSku = p.sku || rawIdx.sku || generateSKU(p.nombre || item.nombre, "Empaque");
+      const mapKey = "EMP::" + (targetKey || itemSku);
+      if(consumedMap.has(mapKey)){
+        const existing = consumedMap.get(mapKey);
+        existing.cantidadDescontada = Math.round((existing.cantidadDescontada + unitsToPackage) * 100) / 100;
+        existing.stockNuevo = newStock;
+      } else {
+        consumedMap.set(mapKey, {
+          tipo: "EMPAQUE",
+          sku: itemSku,
+          rolEmpaque: item.tipo || "Empaque",
+          nombre: p.nombre || item.nombre,
+          inci: "",
+          cantidadDescontada: unitsToPackage,
+          unidad: uStock,
+          stockAnterior: prevStock,
+          stockNuevo: newStock
+        });
+      }
       countEmpaque++;
     });
   }
+
+  const consumedItems = [...consumedMap.values()];
+  consumedItems.forEach(c => {
+    const prefix = c.tipo === "EMPAQUE" ? "• 📦 " : "• ";
+    detalleMovimientos.push(`${prefix}${c.nombre}: -${c.cantidadDescontada} ${c.unidad} (${c.stockAnterior} → ${c.stockNuevo} ${c.unidad})`);
+  });
 
   // Registrar o actualizar en 🏭 Registro de Producción
   const fin = calculateBatchFinancials(f, g, selectedPres, unitsToPackage, packagingList);
@@ -6675,7 +6805,7 @@ async function descontarStockLote(){
     formulaNombre: f.nombre,
     formulaVersion: f.version || "v1.0",
     categoriaId: f.categoriaId || "",
-    fecha: existingLog?.fecha || new Date().toISOString().slice(0, 10),
+    fecha: existingLog?.fecha || localDateISO(),
     loteGramos: g,
     mermaPct: mermaPct || 0,
     presentacionNombre: presLabel,
@@ -6867,7 +6997,7 @@ function openVersions(id){
 function exportAll(){
   const blob=new Blob([JSON.stringify({formulas,categories,priceDB,productionLogs,exportedAt:new Date().toISOString()},null,2)],{type:"application/json"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
-  a.download=`cosmolab_${new Date().toISOString().slice(0,10)}.json`; a.click();
+  a.download=`cosmolab_${localDateISO()}.json`; a.click();
 }
 function importFormulas(){ document.getElementById("import-file").click(); }
 function normalizeFormulaForImport(raw){
@@ -7179,7 +7309,7 @@ async function printLote(){
       `\n\n¿Deseas generar la Hoja de Fabricación de Lote (BMR) de todas formas?`);
     if(!proceder) return;
   }
-  const loteCode = document.getElementById("bmr-lote-code")?.value.trim() || ("LOT-" + new Date().toISOString().slice(0,10).replace(/-/g,"") + "-01");
+  const loteCode = document.getElementById("bmr-lote-code")?.value.trim() || ("LOT-" + localDateISO().replace(/-/g,"") + "-01");
   const operario = document.getElementById("bmr-operario")?.value.trim() || "Operario Responsable";
   const verificador = document.getElementById("bmr-verificador")?.value.trim() || "Control de Calidad / QA";
   const cat = categories.find(c=>String(c.id)===String(f.categoriaId));
@@ -7485,7 +7615,7 @@ async function printLote(){
     formulaNombre: f.nombre,
     formulaVersion: f.version || "v1.0",
     categoriaId: f.categoriaId || "",
-    fecha: new Date().toISOString().slice(0, 10),
+    fecha: localDateISO(),
     loteGramos: g,
     mermaPct: overhead || 0,
     presentacionNombre: presLabel,
@@ -7515,7 +7645,7 @@ async function printLote(){
 // REGISTRO DE PRODUCCIÓN (HISTORIAL DE LOTES / BMR & SYNC ERP)
 // ═══════════════════════════════════════════════
 function generateNextLoteCode(dateStr){
-  const d = (dateStr || new Date().toISOString().slice(0, 10)).replace(/-/g, "");
+  const d = (dateStr || localDateISO()).replace(/-/g, "");
   const prefix = `LOT-${d}-`;
   let maxSeq = 0;
   (productionLogs || []).forEach(l => {
@@ -7583,7 +7713,7 @@ function upsertProductionLog(data){
     existing.formulaVersion = data.formulaVersion || existing.formulaVersion;
     existing.categoriaId = data.categoriaId ?? existing.categoriaId;
     existing.fecha = data.fecha || existing.fecha;
-    existing.mes = (data.fecha || existing.fecha || new Date().toISOString().slice(0, 10)).slice(0, 7);
+    existing.mes = (data.fecha || existing.fecha || localDateISO()).slice(0, 7);
     existing.loteGramos = data.loteGramos ?? existing.loteGramos;
     existing.mermaPct = data.mermaPct ?? existing.mermaPct;
     existing.presentacionNombre = data.presentacionNombre || existing.presentacionNombre;
@@ -7606,7 +7736,7 @@ function upsertProductionLog(data){
     existing.tsUpdated = now;
     return existing;
   } else {
-    const fecha = data.fecha || new Date().toISOString().slice(0, 10);
+    const fecha = data.fecha || localDateISO();
     const entry = {
       id: data.id || ("prod_" + uid()),
       loteCode: data.loteCode || generateNextLoteCode(fecha),
@@ -7917,11 +8047,12 @@ async function syncProductionBatchToERP(logIdOrObj, silent = false){
     : (productionLogs || []).find(x => String(x.id) === String(logIdOrObj));
   if(!log) return { ok: false, error: "Lote no encontrado" };
 
-  const defaultUrl = "https://frescuradmin.vercel.app/api/insumos.php";
-  const defaultToken = "FN-ERP-PUBLISH-2026";
-  const savedUrl = localStorage.getItem("cosmolab_erp_url");
-  const erpUrl = (savedUrl && !savedUrl.includes("frescuranaturalcosmeticos.com")) ? savedUrl : defaultUrl;
-  const erpToken = localStorage.getItem("cosmolab_erp_token") || defaultToken;
+  if(!silent && log.erpSynced){
+    const reSyncOk = confirm(`⚠️ El lote "${log.loteCode}" (${log.formulaNombre}) YA fue sincronizado con el ERP${log.erpSyncedAt ? " el " + log.erpSyncedAt.slice(0, 10) : ""}.\n\nRe-enviarlo podría duplicar el ingreso de producto terminado en el ERP si no es idempotente.\n\n¿Deseas re-sincronizarlo de todas formas?`);
+    if(!reSyncOk) return { ok: false, cancelled: true };
+  }
+
+  const cfg = await getErpRequestConfig();
 
   const idx = buildIngredientsIndex();
   const payloadInsumos = Object.entries(idx).map(([key, item]) => {
@@ -7973,13 +8104,9 @@ async function syncProductionBatchToERP(logIdOrObj, silent = false){
   };
 
   try{
-    const res = await fetch(erpUrl, {
+    const res = await fetch(cfg.url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${erpToken}`,
-        "X-ERP-Token": erpToken
-      },
+      headers: Object.assign({ "Content-Type": "application/json" }, cfg.headers),
       body: JSON.stringify(batchPayload)
     });
 
@@ -8041,7 +8168,7 @@ function openModalLoteManual(){
   const deo = sortedFormulas.find(f => /deo\s*fresh/i.test(f.nombre));
   if(deo) fSel.value = deo.id;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateISO();
   const dateEl = document.getElementById("mlm-date");
   const codeEl = document.getElementById("mlm-code");
   const deductEl = document.getElementById("mlm-deduct-stock");
@@ -8121,7 +8248,7 @@ async function saveManualProductionLote(){
     : null;
   const units = Math.max(0, parseInt(document.getElementById("mlm-units")?.value, 10) || 0);
   const g = Math.max(0, parseFloat(document.getElementById("mlm-size")?.value) || 0);
-  const fecha = document.getElementById("mlm-date")?.value || new Date().toISOString().slice(0, 10);
+  const fecha = document.getElementById("mlm-date")?.value || localDateISO();
   const loteCode = (document.getElementById("mlm-code")?.value || "").trim() || generateNextLoteCode(fecha);
   const operario = (document.getElementById("mlm-operario")?.value || "").trim() || "Operario Responsable";
   const verificador = (document.getElementById("mlm-qa")?.value || "").trim() || "Control de Calidad / QA";
@@ -8234,7 +8361,7 @@ function exportProductionLogsCSV(){
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `registro_produccion_formulab_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `registro_produccion_formulab_${localDateISO()}.csv`;
   a.click();
 }
 
@@ -8523,6 +8650,13 @@ function applyTheme(theme){
 function toggleTheme(){
   const current = document.body.getAttribute("data-theme")==="light" ? "light" : "dark";
   applyTheme(current==="light" ? "dark" : "light");
+}
+async function logoutUser(){
+  if(!confirm("¿Cerrar sesión en FormuLab?")) return;
+  if(typeof window.__cosmolabLogout === "function"){
+    try{ await window.__cosmolabLogout(); }
+    catch(e){ alert("Error al cerrar sesión: " + (e.message || e)); }
+  }
 }
 applyTheme(localStorage.getItem("formulab_theme")||"dark");
 
@@ -9039,6 +9173,16 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
   });
 
   window.__cosmolabLogout = () => signOut(auth);
+  window.__getAuthHeaders = async () => {
+    const u = auth.currentUser;
+    if(!u) return {};
+    try{
+      const t = await u.getIdToken();
+      return t ? { "Authorization": `Bearer ${t}` } : {};
+    }catch{
+      return {};
+    }
+  };
 </script>
 
 </body>
