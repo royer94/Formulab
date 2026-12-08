@@ -3315,130 +3315,125 @@ function ejecutarUnificarInsumos(){
   alert(`✓ ¡Unificación completada con éxito!\nSe unificaron ${secondaryKeys.length} duplicado(s) en "${masterItem.nombre}".\nSe actualizaron ${totalFormulasUpdated} fórmula(s) y se eliminaron definitivamente los duplicados.`);
 }
 
-// ── Depuración y Reconciliación Automática de Insumos Fantasma y Agotados Residuales ──
+// ── Depuración y Reconciliación Segura de Insumos Fantasma y Duplicados Residuales ──
 async function depurarInsumosFantasma(silent = false){
+  if(!silent){
+    const ok = confirm(
+      "🧹 DEPURAR INSUMOS FANTASMA / DUPLICADOS\n\n" +
+      "Esta herramienta revisará tu catálogo para:\n" +
+      "• Eliminar registros fantasma sin stock (0), fuera del catálogo oficial y sin uso en fórmulas.\n" +
+      "• Limpiar alias residuales duplicados.\n" +
+      "• Unificar coincidencias exactas en fórmulas hacia el insumo oficial.\n\n" +
+      "No borrará insumos con stock > 0, ni insumos oficiales del catálogo/ERP, ni ingredientes en uso.\n\n¿Deseas continuar?"
+    );
+    if(!ok) return null;
+  }
+
   migratePriceDBKeys(priceDB);
 
   const beforeIdx = buildIngredientsIndex();
   const totalBefore = Object.keys(beforeIdx).length;
 
-  // 1. Identificar insumos canónicos oficiales (aquellos registrados en catálogo, con precio, empaques, con SKU real o stock > 0)
+  // Contar usos reales en fórmulas (ingredientes, sub-fórmulas de Kits y empaques)
+  const usedNameKeys = new Set();
+  const usedInciKeys = new Set();
+  (formulas || []).forEach(f => {
+    const scanIngs = (list) => (list || []).forEach(i => {
+      if(i.nombre) usedNameKeys.add(priceKey(i.nombre));
+      if(i.inci){
+        const ci = cleanInciKey(i.inci);
+        if(ci) usedInciKeys.add(ci);
+      }
+    });
+    scanIngs(f.ingredientes);
+    if(Array.isArray(f.subFormulas)) f.subFormulas.forEach(sub => scanIngs(sub.ingredientes));
+    (f.presentaciones || []).forEach(pres => {
+      ['envase', 'tapa', 'etiqueta', 'caja'].forEach(comp => {
+        if(pres[comp]) usedNameKeys.add(priceKey(pres[comp]));
+      });
+    });
+  });
+
+  // 1. Identificar insumos canónicos válidos (catálogo oficial/ERP, stock > 0, stockMin > 0, empaque, o en uso en fórmulas)
   const canonMap = new Map();
   const canonByName = new Map();
-  const canonByInci = new Map();
+  const inciCounts = new Map();
+  const inciCandidates = new Map();
+  const GENERIC_INCI_RE = /^(parfum|fragrance|aroma|mica|colorant|ci\s*\d+|aqua|water)/i;
 
   Object.entries(priceDB).forEach(([k, p]) => {
     if(!p || typeof p !== "object" || p._isAlias) return;
     const isCatalog = Boolean(p._isCatalog || p.esOficial);
-    const hasPrice = (p.precio !== null && p.precio !== undefined && parseFloat(p.precio) > 0);
     const hasStock = (p.stock !== undefined && p.stock !== null && parseFloat(p.stock) > 0);
     const hasStockMin = (p.stockMin !== undefined && p.stockMin !== null && parseFloat(p.stockMin) > 0);
     const isPackaging = (p.unidad === 'u' || p.unidadCosto === 'u' || p.unidadStock === 'u' || (p.sku && p.sku.startsWith("EMP-")));
+    const kNom = priceKey(p.nombre || k);
+    const kInci = cleanInciKey(p.inci);
+    const inUse = usedNameKeys.has(kNom) || (kInci && usedInciKeys.has(kInci));
 
-    if(isCatalog || hasPrice || hasStock || hasStockMin || isPackaging){
+    if(isCatalog || hasStock || hasStockMin || isPackaging || inUse){
       canonMap.set(k, p);
       if(p.nombre) canonByName.set(priceKey(p.nombre), { key: k, item: p });
-      if(p.inci){
-        canonByInci.set(priceKey(p.inci), { key: k, item: p });
-        const ci = cleanInciKey(p.inci);
-        if(ci) canonByInci.set(ci, { key: k, item: p });
+      if(kInci && kInci.length > 3 && !GENERIC_INCI_RE.test(p.inci || "")){
+        inciCounts.set(kInci, (inciCounts.get(kInci) || 0) + 1);
+        inciCandidates.set(kInci, { key: k, item: p });
       }
     }
   });
 
-  // Si no hubiera insumos con marca oficial/precio/stock, tomar los existentes que tengan nombre
-  if(canonMap.size === 0){
-    Object.entries(priceDB).forEach(([k, p]) => {
-      if(!p || typeof p !== "object" || p._isAlias) return;
-      if(parseFloat(p.stock) > 0 || (p.precio !== null && p.precio !== undefined && parseFloat(p.precio) > 0)){
-        canonMap.set(k, p);
-        if(p.nombre) canonByName.set(priceKey(p.nombre), { key: k, item: p });
-        if(p.inci) canonByInci.set(cleanInciKey(p.inci), { key: k, item: p });
-      }
-    });
-  }
+  // Solo permitir match por INCI cuando ese INCI es único en el catálogo (evita fusionar 2 fragancias o colores)
+  const canonByInci = new Map();
+  inciCandidates.forEach((val, ci) => {
+    if(inciCounts.get(ci) === 1) canonByInci.set(ci, val);
+  });
 
   let unificados = 0;
   let formulasActualizadas = 0;
   let purgados = 0;
   const nowDelTs = Date.now();
 
-  // 2. Procesar entradas de priceDB que no sean canónicas y tengan stock <= 0 (los candidatos a fantasma/agotado residual)
+  // 2. Limpiar aliases residuales y entradas fantasma en priceDB
   Object.keys(priceDB).forEach(k => {
     const p = priceDB[k];
     if(!p || typeof p !== "object") return;
-    if(canonMap.has(k)) return; // Conservar el registro canónico oficial
+
+    if(p._isAlias){
+      delete priceDB[k];
+      if(deletedMeta?.insumos) deletedMeta.insumos[k] = nowDelTs;
+      purgados++;
+      return;
+    }
+
+    if(canonMap.has(k)) return; // Conservar registro canónico válido
 
     const kNom = priceKey(p.nombre || k);
     const kInci = cleanInciKey(p.inci);
 
-    // Buscar si corresponde a un insumo canónico por coincidencia exacta
-    let match = canonByName.get(kNom) || (kInci ? canonByInci.get(kInci) : null);
-
-    if(!match && p.nombre && p.nombre.length > 3){
-      const pNom = priceKey(p.nombre);
-      for(const [cKey, cObj] of canonByName.entries()){
-        if(cKey === pNom){
-          match = cObj;
-          break;
-        }
-      }
-    }
+    // Buscar si corresponde a un insumo canónico por coincidencia exacta de nombre o INCI único
+    const match = canonByName.get(kNom) || (kInci ? canonByInci.get(kInci) : null);
 
     if(match && match.key !== k){
-      // Reemplazar uso en fórmulas para que apunten al nombre canónico
       const count = replaceIngredientInFormulas(k, p.nombre, match.item);
       formulasActualizadas += count;
-      // Transferir stock remanente si existiera
       mergeStockIntoCanonical(k, p, match.key, match.item);
-      // Eliminar el duplicado fantasma y registrar tombstone
       delete priceDB[k];
       if(deletedMeta?.insumos) deletedMeta.insumos[k] = nowDelTs;
       unificados++;
     } else {
-      // Verificar si está en uso en ingredientes O en empaques de presentaciones
-      let countEnUso = 0;
-      formulas.forEach(f => {
-        (f.ingredientes || []).forEach(i => {
-          if(priceKey(i.nombre) === kNom || (i.inci && cleanInciKey(i.inci) === kInci)) countEnUso++;
-        });
-        (f.presentaciones || []).forEach(pres => {
-          ['envase', 'tapa', 'etiqueta', 'caja'].forEach(comp => {
-            if(pres[comp] && priceKey(pres[comp]) === kNom) countEnUso++;
-          });
-        });
-      });
-
-      const isCatalog = Boolean(p._isCatalog || p.esOficial);
-      const hasPrice = (p.precio !== null && p.precio !== undefined && parseFloat(p.precio) > 0);
-      const hasStock = (p.stock !== undefined && p.stock !== null && parseFloat(p.stock) > 0);
-      const hasStockMin = (p.stockMin !== undefined && p.stockMin !== null && parseFloat(p.stockMin) > 0);
-      const isPackaging = (p.unidad === 'u' || p.unidadCosto === 'u' || p.unidadStock === 'u' || (p.sku && p.sku.startsWith("EMP-")));
-
-      if(!isCatalog && !hasPrice && !hasStock && !hasStockMin && !isPackaging && countEnUso === 0){
-        delete priceDB[k];
-        if(deletedMeta?.insumos) deletedMeta.insumos[k] = nowDelTs;
-        purgados++;
-      }
+      // No es catálogo oficial, no tiene stock/stockMin, no es empaque y no está en uso en ninguna fórmula -> fantasma
+      delete priceDB[k];
+      if(deletedMeta?.insumos) deletedMeta.insumos[k] = nowDelTs;
+      purgados++;
     }
   });
 
-  // 3. Revisar todas las fórmulas (y sub-fórmulas de Kits) para unificar cualquier ingrediente que coincida con un canónico
-  formulas.forEach(f => {
+  // 3. Unificar en fórmulas solo por coincidencia EXACTA de nombre o INCI único (nunca por subcadena)
+  (formulas || []).forEach(f => {
     let fMod = false;
     const unifyList = (list) => (list || []).forEach(i => {
       const kIng = priceKey(i.nombre);
       const cIngInci = cleanInciKey(i.inci);
-      let match = canonByName.get(kIng) || (cIngInci ? canonByInci.get(cIngInci) : null);
-
-      if(!match && kIng && kIng.length > 3){
-        for(const [cKey, cObj] of canonByName.entries()){
-          if(cKey === kIng || (cKey.length > 3 && kIng.length > 3 && (cKey.includes(kIng) || kIng.includes(cKey)))){
-            match = cObj;
-            break;
-          }
-        }
-      }
+      const match = canonByName.get(kIng) || (cIngInci ? canonByInci.get(cIngInci) : null);
 
       if(match && i.nombre !== match.item.nombre){
         i.nombre = match.item.nombre;
@@ -3471,7 +3466,11 @@ async function depurarInsumosFantasma(silent = false){
   const totalAfter = Object.keys(afterIdx).length;
 
   if(!silent){
-    alert(`✓ Depuración de inventario completada.\n\n• Insumos antes: ${totalBefore}\n• Insumos depurados / canónicos ahora: ${totalAfter}\n• Insumos unificados: ${unificados}\n• Insumos fantasma purgados: ${purgados}\n• Fórmulas actualizadas: ${formulasActualizadas}\n\nSe eliminaron los insumos agotados residuales y tus fórmulas ahora usan los insumos reales del almacén.`);
+    if(unificados === 0 && purgados === 0 && formulasActualizadas === 0){
+      alert(`✓ Tu catálogo ya está limpio (${totalAfter} insumos activos).\n\nNo se encontraron insumos fantasma, alias residuales ni duplicados por depurar.`);
+    } else {
+      alert(`✓ Depuración de inventario completada.\n\n• Insumos antes: ${totalBefore}\n• Insumos ahora: ${totalAfter}\n• Duplicados unificados: ${unificados}\n• Fantasmas / alias purgados: ${purgados}\n• Fórmulas actualizadas: ${formulasActualizadas}`);
+    }
   }
 
   return { totalBefore, totalAfter, unificados, purgados, formulasActualizadas };
@@ -8745,7 +8744,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
 <div id="ai-chat-panel" style="display:none;position:fixed;bottom:82px;right:20px;z-index:700;
   width:320px;max-width:90vw;height:420px;max-height:70vh;background:var(--surface);
   border:1px solid var(--border);border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.4);
-  display:flex;flex-direction:column;overflow:hidden;">
+  flex-direction:column;overflow:hidden;">
   <div style="padding:10px 14px;background:var(--surface2);border-bottom:1px solid var(--border);
     display:flex;justify-content:space-between;align-items:center;">
     <strong style="font-family:var(--fh);font-weight:500;font-size:14px;">Asistente FormuLab</strong>
