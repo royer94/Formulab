@@ -2481,6 +2481,7 @@ function renderIngredientsDB(){
         <div style="display:flex;gap:4px;justify-content:center">
           <button class="btn btn-ghost btn-sm" onclick="openModalAjusteStock('${esc(r.key)}')" title="Entrada / Ajuste rápido de stock" style="font-weight:700">±</button>
           <button class="btn btn-ghost btn-sm" onclick="openModalEditarInsumo('${esc(r.key)}')" title="Editar insumo">✎</button>
+          <button class="btn btn-ghost btn-sm" onclick="pushSingleInsumoToERP('${esc(r.key)}', this)" title="Enviar o actualizar este insumo en el ERP sin sobrescribir el resto">☁️</button>
           <button class="btn btn-ghost btn-sm" onclick="deleteIngredientFromDB('${esc(r.key)}')" title="Eliminar de la base de insumos">🗑️</button>
         </div>
       </td>
@@ -3245,10 +3246,17 @@ function renameIngredient(oldKey){
     if(mod) f.tsUpdated = Date.now();
   });
 
-  // Mover en priceDB y purgar clave vieja
+  // Mover en priceDB y purgar clave vieja (si ya existe el destino oficial, preservar su stock/precio/SKU y propagar)
   const newKey = priceKey(canon);
   const oldItem = priceDB[oldKey] || idx[oldKey] || {};
-  if(oldItem){
+  const targetExisting = (priceDB[newKey] && !priceDB[newKey]._isAlias) ? priceDB[newKey] : null;
+  if(targetExisting && oldKey !== newKey){
+    if(oldItem && parseFloat(oldItem.stock) > 0){
+      mergeStockIntoCanonical(oldKey, oldItem, newKey, targetExisting);
+    }
+    targetExisting.ts = Date.now();
+    propagateIngredientPriceToFormulas(newKey, targetExisting.precio, targetExisting.unidadCosto || targetExisting.unidad || "g", targetExisting.densidadMP, targetExisting.inci, targetExisting.nombre);
+  } else if(oldItem){
     const updated = Object.assign({}, oldItem, { nombre: canon, ts: Date.now() });
     priceDB[newKey] = updated;
     if(deletedMeta?.insumos) delete deletedMeta.insumos[newKey];
@@ -3261,6 +3269,7 @@ function renameIngredient(oldKey){
   persistPriceDB();
   refreshAutocompleteLists();
   renderIngredientsDB();
+  if(typeof renderCards === "function") renderCards();
   if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
 }
 
@@ -3998,9 +4007,8 @@ async function testErpConnection(){
   }
 }
 
-async function sendIngredientsDirectToERP(){
-  const idx = buildIngredientsIndex();
-  const items = Object.entries(idx).map(([key, r]) => ({
+function buildErpInsumoPayload(key, r){
+  return {
     sku: r.sku || key,
     code: r.sku || key,
     item_type: (r.unidad === "u" || r.unidadStock === "u" || String(r.sku || "").startsWith("EMP-")) ? "packaging" : "raw_material",
@@ -4012,15 +4020,63 @@ async function sendIngredientsDirectToERP(){
     phase_default: r.fase || "",
     density: r.densidadMP ? Number(r.densidadMP) : (getPreloadedDensity(r.nombre, r.inci) || 1.0),
     density_g_ml: r.densidadMP ? Number(r.densidadMP) : (getPreloadedDensity(r.nombre, r.inci) || 1.0),
-    supplier: [...r.proveedores].join(", "),
-    suppliers: [...r.proveedores],
+    supplier: [...(r.proveedores || [])].join(", "),
+    suppliers: [...(r.proveedores || [])],
     unit_cost: (r.precio!==null&&r.precio!==undefined) ? Number(r.precio) : 0,
     last_unit_cost: (r.precio!==null&&r.precio!==undefined) ? Number(r.precio) : null,
     cost_unit: r.unidad || "g",
     stock: parseFloat(r.stock) || 0,
     min_stock: parseFloat(r.stockMin) || 0,
     stock_unit: r.unidadStock || r.unidad || "g"
-  }));
+  };
+}
+
+// ── Enviar un insumo puntual de FormuLab al ERP en modo upsert seguro (sin sobrescribir el catálogo) ──
+async function pushSingleInsumoToERP(key, btnEl){
+  const idx = buildIngredientsIndex();
+  const r = idx[key] || idx[priceKey(key)];
+  if(!r){
+    alert("No se encontró el insumo en el catálogo local.");
+    return;
+  }
+  const origHtml = btnEl ? btnEl.innerHTML : "";
+  if(btnEl){ btnEl.disabled = true; btnEl.textContent = "⏳"; }
+  try{
+    const item = buildErpInsumoPayload(key, r);
+    const cfg = await getErpRequestConfig();
+    const res = await fetch(cfg.url, {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" }, cfg.headers),
+      body: JSON.stringify({
+        source: "FormuLab_SinglePush",
+        insumos: [item]
+      })
+    });
+    if(!res.ok){
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(`HTTP ${res.status}${errData.error ? `: ${errData.error}` : ""}`);
+    }
+    const dbKey = priceKey(r.nombre) || key;
+    if(priceDB[dbKey]){
+      priceDB[dbKey]._isCatalog = true;
+      priceDB[dbKey].esOficial = true;
+      persistPriceDB();
+      if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
+    }
+    if(btnEl){
+      btnEl.textContent = "✓ En ERP";
+      btnEl.style.color = "var(--ok)";
+    }
+    alert(`✓ "${r.nombre}" (SKU: ${item.sku}) enviado correctamente al ERP sin sobrescribir el resto del catálogo.`);
+  }catch(err){
+    if(btnEl){ btnEl.disabled = false; btnEl.innerHTML = origHtml; }
+    alert(`⚠️ No se pudo subir "${r.nombre}" al ERP: ${err.message}`);
+  }
+}
+
+async function sendIngredientsDirectToERP(){
+  const idx = buildIngredientsIndex();
+  const items = Object.entries(idx).map(([key, r]) => buildErpInsumoPayload(key, r));
   if(!items.length){
     alert("No hay insumos en el catálogo para sincronizar con el ERP.");
     return;
@@ -4379,8 +4435,9 @@ function showReconciliationModal(data){
             <td style="padding:4px;font-weight:600">${esc(it.nombre)}</td>
             <td style="padding:4px;color:var(--muted)">${esc(it.inci || "—")}</td>
             <td style="padding:4px;font-size:10px">${it.formulas.length ? esc(it.formulas.join(", ")) : "—"}</td>
-            <td style="padding:4px;text-align:center">
-              <button class="btn btn-ghost btn-sm" onclick="renameIngredient('${esc(it.key)}')" title="Renombrar para que coincida con el ERP">✏️ Renombrar</button>
+            <td style="padding:4px;text-align:center;white-space:nowrap">
+              <button class="btn btn-ghost btn-sm" onclick="renameIngredient('${esc(it.key)}')" title="Renombrar para vincular con un insumo existente del ERP">✏️ Renombrar</button>
+              <button class="btn btn-primary btn-sm" onclick="pushSingleInsumoToERP('${esc(it.key)}', this)" title="Enviar este insumo nuevo al catálogo del ERP">⬆️ Subir al ERP</button>
             </td>
           </tr>
         `).join("")}
