@@ -2764,6 +2764,7 @@ async function syncAllIngredientPricesToFormulas(){
   persist();
   if(typeof renderCards === "function") renderCards();
   if(window.__forceFirestoreSyncNow) await window.__forceFirestoreSyncNow();
+  if(typeof scheduleAutoSyncToERP === "function") scheduleAutoSyncToERP("guardarInsumo");
 
   if(totalFormulas > 0){
     alert(`✓ ¡Sincronización completada exitosamente!\nSe actualizaron y recalcularon los costos en ${totalFormulas} fórmula(s) (${totalRows} ingredientes actualizados con los precios del catálogo).`);
@@ -2787,7 +2788,7 @@ async function guardarInsumoModal(){
   const stockMin = document.getElementById("ins-stock-min")?.value;
   const unidadStock = document.getElementById("ins-unidad-stock")?.value || unidad;
   const proveedor = document.getElementById("ins-proveedor")?.value.trim();
-  const sku = document.getElementById("ins-sku")?.value.trim();
+  let sku = document.getElementById("ins-sku")?.value.trim();
   
   if(!nombre && !inci){
     if(errEl){
@@ -2795,6 +2796,25 @@ async function guardarInsumoModal(){
       errEl.style.display = "block";
     }
     return;
+  }
+
+  // Evitar colisión de SKU con otro insumo distinto del catálogo
+  const currentTargetKey = priceKey(nombre || inci);
+  const existingIdx = buildIngredientsIndex();
+  const usedSkus = new Set();
+  Object.entries(existingIdx).forEach(([k, r]) => {
+    if (k === editKey || k === currentTargetKey) return;
+    const s = String(r.sku || "").trim().toUpperCase();
+    if (s) usedSkus.add(s);
+  });
+  if (!sku || usedSkus.has(sku.toUpperCase())) {
+    let candidate = generateSKU(nombre || inci, fase, unidad);
+    if (usedSkus.has(candidate.toUpperCase())) {
+      let n = 2;
+      while (usedSkus.has(`${candidate}-${n}`.toUpperCase())) n++;
+      candidate = `${candidate}-${n}`;
+    }
+    sku = candidate;
   }
   
   if(editKey && priceKey(nombre) !== editKey){
@@ -2815,6 +2835,7 @@ async function guardarInsumoModal(){
   if(typeof updateCosts === "function") updateCosts();
 
   if(window.__forceFirestoreSyncNow) await window.__forceFirestoreSyncNow();
+  if(typeof scheduleAutoSyncToERP === "function") scheduleAutoSyncToERP("guardarInsumo");
 
   if(propRes.formulasUpdated > 0){
     alert(`✓ Insumo guardado.\nSe actualizó automáticamente el precio en ${propRes.formulasUpdated} fórmula(s) (${propRes.rowsUpdated} ingrediente(s)) y se recalcularon sus costos.`);
@@ -2928,6 +2949,7 @@ async function guardarAjusteStockModal(){
   if(typeof renderCards === "function") renderCards();
 
   if(window.__forceFirestoreSyncNow) await window.__forceFirestoreSyncNow();
+  if(typeof scheduleAutoSyncToERP === "function") scheduleAutoSyncToERP("guardarInsumo");
   if(priceUpdated){
     console.log("Precio de insumo propagado exitosamente a las fórmulas.");
   }
@@ -3520,6 +3542,7 @@ async function depurarInsumosFantasma(silent = false){
     renderIngredientsDB();
     if(typeof renderCards === "function") renderCards();
     if(window.__forceFirestoreSyncNow) await window.__forceFirestoreSyncNow();
+  if(typeof scheduleAutoSyncToERP === "function") scheduleAutoSyncToERP("guardarInsumo");
   }
 
   const afterIdx = buildIngredientsIndex();
@@ -3648,6 +3671,7 @@ function ejecutarEliminarInsumo(){
     closeModal("modal-eliminar-insumo");
     renderIngredientsDB();
     if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
+    if(typeof scheduleAutoSyncToERP === "function") scheduleAutoSyncToERP("eliminarInsumo");
     alert(`✓ ¡Insumo unificado y eliminado exitosamente!\nSe actualizaron ${updatedCount} fórmula(s) para usar "${targetItem.nombre}". El insumo duplicado fue borrado del catálogo.`);
   } else if(action === "remove"){
     if(!confirm(`¿Estás completamente seguro de quitar "${item.nombre}" de las ${item.formulas.size} fórmula(s) donde aparece y eliminarlo del catálogo?`)){
@@ -3663,6 +3687,7 @@ function ejecutarEliminarInsumo(){
     closeModal("modal-eliminar-insumo");
     renderIngredientsDB();
     if(window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
+    if(typeof scheduleAutoSyncToERP === "function") scheduleAutoSyncToERP("eliminarInsumo");
     alert(`✓ Insumo quitado de ${countRemoved} fórmula(s) y eliminado definitivamente del catálogo.`);
   }
 }
@@ -4074,9 +4099,83 @@ async function pushSingleInsumoToERP(key, btnEl){
   }
 }
 
-async function sendIngredientsDirectToERP(){
+function buildUniqueErpCatalogItems(){
   const idx = buildIngredientsIndex();
-  const items = Object.entries(idx).map(([key, r]) => buildErpInsumoPayload(key, r));
+  const seenSkus = new Set();
+  let healedAny = false;
+  const items = [];
+  Object.entries(idx).forEach(([key, r]) => {
+    const item = buildErpInsumoPayload(key, r);
+    let skuUpper = String(item.sku || "").trim().toUpperCase();
+    if (!skuUpper || seenSkus.has(skuUpper)) {
+      let baseSku = generateSKU(r.nombre || r.inci || key, r.fase, r.unidad);
+      if (seenSkus.has(baseSku.toUpperCase())) {
+        let n = 2;
+        while (seenSkus.has(`${baseSku}-${n}`.toUpperCase())) n++;
+        baseSku = `${baseSku}-${n}`;
+      }
+      item.sku = baseSku;
+      item.code = baseSku;
+      skuUpper = baseSku.toUpperCase();
+      const dbK = priceKey(r.nombre) || key;
+      if (priceDB[dbK]) {
+        priceDB[dbK].sku = baseSku;
+        healedAny = true;
+      }
+    }
+    seenSkus.add(skuUpper);
+    items.push(item);
+  });
+  if (healedAny) {
+    persistPriceDB();
+    if (window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
+  }
+  return items;
+}
+
+let _erpAutoSyncTimer = null;
+function scheduleAutoSyncToERP(reason = "auto"){
+  if (_erpAutoSyncTimer) clearTimeout(_erpAutoSyncTimer);
+  _erpAutoSyncTimer = setTimeout(async () => {
+    try {
+      const items = buildUniqueErpCatalogItems();
+      if (!items.length) return;
+      const cfg = await getErpRequestConfig();
+      const res = await fetch(cfg.url, {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, cfg.headers),
+        body: JSON.stringify({
+          raw_materials: items,
+          insumos: items,
+          catalog: items,
+          mode: "replace",
+          sync_mode: "master",
+          source: "FormuLab_AutoSync_" + reason,
+          sync_date: new Date().toISOString()
+        })
+      });
+      if (res.ok) {
+        console.log(`[FormuLab AutoSync -> ERP] OK (${items.length} insumos, motivo: ${reason})`);
+      } else {
+        console.warn(`[FormuLab AutoSync -> ERP] HTTP ${res.status}`);
+      }
+    } catch (err) {
+      console.warn("[FormuLab AutoSync -> ERP] error:", err.message);
+    }
+  }, 1500);
+}
+
+// Auto-sincronizar una vez al iniciar FormuLab (corrige SKUs duplicados existentes y mantiene el ERP al día en 0 clics)
+setTimeout(() => {
+  try {
+    if (typeof priceDB !== "undefined" && Object.keys(priceDB).length > 0) {
+      scheduleAutoSyncToERP("startup");
+    }
+  } catch (e) {}
+}, 4500);
+
+async function sendIngredientsDirectToERP(){
+  const items = buildUniqueErpCatalogItems();
   if(!items.length){
     alert("No hay insumos en el catálogo para sincronizar con el ERP.");
     return;
@@ -4354,6 +4453,7 @@ async function processERPInsumosImport(rawList, sourceName){
   renderIngredientsDB();
   if(typeof renderCards === "function") renderCards();
   if(window.__forceFirestoreSyncNow) await window.__forceFirestoreSyncNow();
+  if(typeof scheduleAutoSyncToERP === "function") scheduleAutoSyncToERP("guardarInsumo");
 
   // Insumos que solo existían en FormuLab (no vinieron en el catálogo del ERP)
   const idxAfter = buildIngredientsIndex();
