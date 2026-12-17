@@ -4103,6 +4103,7 @@ function buildUniqueErpCatalogItems(){
   const idx = buildIngredientsIndex();
   const seenSkus = new Set();
   let healedAny = false;
+  const healedItems = [];
   const items = [];
   Object.entries(idx).forEach(([key, r]) => {
     const item = buildErpInsumoPayload(key, r);
@@ -4122,6 +4123,7 @@ function buildUniqueErpCatalogItems(){
         priceDB[dbK].sku = baseSku;
         healedAny = true;
       }
+      healedItems.push(item);
     }
     seenSkus.add(skuUpper);
     items.push(item);
@@ -4130,6 +4132,7 @@ function buildUniqueErpCatalogItems(){
     persistPriceDB();
     if (window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
   }
+  items._healedItems = healedItems;
   return items;
 }
 
@@ -4140,22 +4143,22 @@ function scheduleAutoSyncToERP(reason = "auto"){
     try {
       const items = buildUniqueErpCatalogItems();
       if (!items.length) return;
+      const isDelete = reason === "eliminarInsumo";
+      const isStartupHeal = reason === "startup";
+      // En arranque, solo subir los SKUs curados (en modo merge seguro) para nunca pisar compras recién registradas en el ERP
+      const payloadItems = isStartupHeal ? (items._healedItems || []) : items;
+      if (!payloadItems.length) return;
       const cfg = await getErpRequestConfig();
+      const bodyObj = isDelete
+        ? { raw_materials: payloadItems, insumos: payloadItems, catalog: payloadItems, mode: "replace", sync_mode: "master", source: "FormuLab_AutoSync_" + reason, sync_date: new Date().toISOString() }
+        : { insumos: payloadItems, source: "FormuLab_AutoSync_" + reason, sync_date: new Date().toISOString() };
       const res = await fetch(cfg.url, {
         method: "POST",
         headers: Object.assign({ "Content-Type": "application/json" }, cfg.headers),
-        body: JSON.stringify({
-          raw_materials: items,
-          insumos: items,
-          catalog: items,
-          mode: "replace",
-          sync_mode: "master",
-          source: "FormuLab_AutoSync_" + reason,
-          sync_date: new Date().toISOString()
-        })
+        body: JSON.stringify(bodyObj)
       });
       if (res.ok) {
-        console.log(`[FormuLab AutoSync -> ERP] OK (${items.length} insumos, motivo: ${reason})`);
+        console.log(`[FormuLab AutoSync -> ERP] OK (${payloadItems.length} insumos, motivo: ${reason}, modo: ${isDelete ? 'replace' : 'merge'})`);
       } else {
         console.warn(`[FormuLab AutoSync -> ERP] HTTP ${res.status}`);
       }
@@ -4165,7 +4168,7 @@ function scheduleAutoSyncToERP(reason = "auto"){
   }, 1500);
 }
 
-// Auto-sincronizar una vez al iniciar FormuLab (corrige SKUs duplicados existentes y mantiene el ERP al día en 0 clics)
+// Al iniciar FormuLab, autocurar y subir únicamente SKUs duplicados (en modo merge seguro, sin pisar compras del ERP)
 setTimeout(() => {
   try {
     if (typeof priceDB !== "undefined" && Object.keys(priceDB).length > 0) {
