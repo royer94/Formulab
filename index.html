@@ -4168,14 +4168,101 @@ function scheduleAutoSyncToERP(reason = "auto"){
   }, 1500);
 }
 
-// Al iniciar FormuLab, autocurar y subir únicamente SKUs duplicados (en modo merge seguro, sin pisar compras del ERP)
-setTimeout(() => {
+// ── Auto-pull silencioso de compras/costos más recientes registrados en el ERP -> FormuLab ──
+let _lastErpAutoPullMs = 0;
+async function autoPullNewerPurchasesFromERP(force = false){
+  const now = Date.now();
+  if (!force && (now - _lastErpAutoPullMs) < 60000) return;
+  if (typeof priceDB === "undefined" || !Object.keys(priceDB).length) return;
+  _lastErpAutoPullMs = now;
+  try {
+    const cfg = await getErpRequestConfig();
+    const sep = cfg.url.includes("?") ? "&" : "?";
+    const res = await fetch(cfg.url + sep + "t=" + now, {
+      method: "GET",
+      headers: Object.assign({ "Accept": "application/json" }, cfg.headers)
+    });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    const rawList = data && (data.raw_materials || data.insumos || data.catalog || (Array.isArray(data) ? data : null));
+    if (!Array.isArray(rawList) || !rawList.length) return;
+
+    // Indexar priceDB por SKU y por clave normalizada
+    const skuToDbKey = new Map();
+    Object.entries(priceDB).forEach(([k, v]) => {
+      if (v && v.sku) skuToDbKey.set(String(v.sku).trim().toUpperCase(), k);
+    });
+
+    let updatedCount = 0;
+    let formulasUpdated = 0;
+    rawList.forEach(item => {
+      if (!item) return;
+      const skuKey = String(item.sku || item.code || "").trim().toUpperCase();
+      const nameStr = String(item.commercial_name || item.name || item.nombre || "").trim();
+      const dbKey = (skuKey && skuToDbKey.get(skuKey)) || (nameStr ? priceKey(nameStr) : "");
+      if (!dbKey || !priceDB[dbKey]) return;
+
+      const local = priceDB[dbKey];
+      const erpTs = Date.parse(item.updated_at || "") || 0;
+      const localTs = Number(local._erpSyncedAt || local.updatedAt || 0);
+      if (!erpTs || erpTs <= localTs) return;
+
+      const erpStock = (item.stock !== undefined && item.stock !== null && !isNaN(Number(item.stock))) ? Number(item.stock) : null;
+      const erpCost = (item.last_unit_cost != null && !isNaN(Number(item.last_unit_cost)))
+        ? Number(item.last_unit_cost)
+        : ((item.unit_cost != null && !isNaN(Number(item.unit_cost))) ? Number(item.unit_cost) : null);
+
+      const stockChanged = erpStock !== null && Math.abs((Number(local.stock) || 0) - erpStock) > 0.0005;
+      const costChanged = erpCost !== null && erpCost > 0 && Math.abs((Number(local.precio) || 0) - erpCost) > 0.005;
+
+      local._erpSyncedAt = erpTs;
+      if (!stockChanged && !costChanged) return;
+
+      if (stockChanged) local.stock = erpStock;
+      if (costChanged) {
+        local.precio = erpCost;
+        if (typeof propagateIngredientPriceToFormulas === "function") {
+          const prop = propagateIngredientPriceToFormulas(dbKey, erpCost, local.unidad || item.cost_unit || "g", local.densidadMP, local.inci, local.nombre || nameStr);
+          if (prop && prop.formulasUpdated) formulasUpdated += prop.formulasUpdated;
+        }
+      }
+      updatedCount++;
+    });
+
+    if (updatedCount > 0) {
+      persist();
+      persistPriceDB();
+      if (typeof renderIngredientsDB === "function") renderIngredientsDB();
+      if (typeof renderCards === "function") renderCards();
+      if (typeof updateCosts === "function") updateCosts();
+      if (window.__forceFirestoreSyncNow) window.__forceFirestoreSyncNow();
+      console.log(`[FormuLab AutoPull <- ERP] ${updatedCount} insumo(s) actualizados (${formulasUpdated} fórmulas recalculadas).`);
+      const toast = document.createElement("div");
+      toast.style.cssText = "position:fixed;bottom:18px;right:18px;background:#1e3a24;color:#f5f2ed;padding:11px 16px;border-radius:8px;font-size:12.5px;z-index:9999;box-shadow:0 6px 20px rgba(0,0,0,.28)";
+      toast.textContent = `🔄 ${updatedCount} insumo${updatedCount === 1 ? "" : "s"} actualizado${updatedCount === 1 ? "" : "s"} automáticamente desde compras del ERP`;
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), 5000);
+    }
+  } catch (err) {
+    console.warn("[FormuLab AutoPull <- ERP] error:", err.message);
+  }
+}
+
+// Al iniciar FormuLab: 1) autocurar SKUs duplicados si existen (merge seguro), 2) absorber compras nuevas del ERP
+setTimeout(async () => {
   try {
     if (typeof priceDB !== "undefined" && Object.keys(priceDB).length > 0) {
       scheduleAutoSyncToERP("startup");
+      await autoPullNewerPurchasesFromERP(true);
     }
   } catch (e) {}
 }, 4500);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    autoPullNewerPurchasesFromERP(false);
+  }
+});
 
 async function sendIngredientsDirectToERP(){
   const items = buildUniqueErpCatalogItems();
