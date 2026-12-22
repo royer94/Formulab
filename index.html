@@ -5219,7 +5219,7 @@ function renderCards(){
   if(status) list=list.filter(f=>(f.status||"borrador")===status);
   if(sortBy==="nombre") list.sort((a,b)=>(a.nombre||"").localeCompare(b.nombre||""));
   else if(sortBy==="costo") list.sort((a,b)=>(a.costoPer100||0)-(b.costoPer100||0));
-  else list.sort((a,b)=>(b.ts||0)-(a.ts||0));
+  else list.sort((a,b)=>(b.tsUpdated||b.ts||0)-(a.tsUpdated||a.ts||0));
 
   const grid=document.getElementById("formula-grid");
   const empty=document.getElementById("empty-state");
@@ -5253,7 +5253,7 @@ function renderCards(){
       <div class="card-top">
         <div style="flex:1;min-width:0">
           <div class="card-name">${esc(f.nombre)}</div>
-          <div class="card-meta">${catPill}${kitPill}<span class="status-badge ${sCls}">${sLbl}</span>${ver}<span>${fmt(f.ts)}</span></div>
+          <div class="card-meta">${catPill}${kitPill}<span class="status-badge ${sCls}">${sLbl}</span>${ver}<span>${fmt(f.tsUpdated||f.ts)}</span></div>
         </div>
         <div class="btn-row" style="flex-shrink:0">
           <button class="btn-icon" title="Editar" onclick="editFormula('${f.id}')">✎</button>
@@ -6536,6 +6536,18 @@ function autosaveFormula(){
     ind.textContent=`✓ Guardado automáticamente · ${hora}`;
   }
 }
+
+function flushAutosaveIfPending(){
+  if(autosaveTimer || window.__autosavePending){
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    window.__autosavePending = false;
+    autosaveFormula();
+    return true;
+  }
+  return false;
+}
+window.__flushAutosaveIfPending = flushAutosaveIfPending;
 
 function loadProcSteps(steps, containerId){
   const cid=containerId||"proc-steps-editor";
@@ -9300,6 +9312,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
   window.__cosmolabAuth = auth;
 
   let syncTimer = null;
+  let cloudSyncInFlight = false;
   let applyingRemote = false;
   let lastRemoteFormulaCount = null;
 
@@ -9410,12 +9423,17 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
     clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
       syncTimer = null;
+      cloudSyncInFlight = true;
       try{
         await writeCloudPayload(user);
       }catch(err){
         console.error("Error guardando en Firestore:", err);
         window.__lastFirestoreSyncError = formatSyncError(err);
         setSaveStatus("Error al guardar ⚠", "err");
+        const ind = document.getElementById("autosave-indicator");
+        if(ind) ind.textContent = "⚠ Guardado local; error al sincronizar nube";
+      }finally{
+        cloudSyncInFlight = false;
       }
     }, 1200);
   }
@@ -9430,6 +9448,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
     }
     clearTimeout(syncTimer);
     syncTimer = null;
+    cloudSyncInFlight = true;
     setSaveStatus("Guardando…", "");
     try{
       await writeCloudPayload(user);
@@ -9438,13 +9457,31 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
       console.error("Error guardando en Firestore:", err);
       window.__lastFirestoreSyncError = formatSyncError(err);
       setSaveStatus("Error al guardar ⚠", "err");
+      const ind = document.getElementById("autosave-indicator");
+      if(ind) ind.textContent = "⚠ Guardado local; error al sincronizar nube";
       return false;
+    }finally{
+      cloudSyncInFlight = false;
     }
   }
   window.__forceFirestoreSyncNow = forceFirestoreSyncNow;
 
+  function flushPendingWorkNow(){
+    if(typeof window.__flushAutosaveIfPending === "function"){
+      window.__flushAutosaveIfPending();
+    }
+    if(syncTimer){
+      forceFirestoreSyncNow();
+    }
+  }
+
+  document.addEventListener("visibilitychange", ()=>{
+    if(document.visibilityState === "hidden") flushPendingWorkNow();
+  });
+  window.addEventListener("pagehide", flushPendingWorkNow);
   window.addEventListener("beforeunload", (e)=>{
-    if(syncTimer || window.__autosavePending){ e.preventDefault(); e.returnValue = ""; }
+    flushPendingWorkNow();
+    if(syncTimer || cloudSyncInFlight || window.__autosavePending){ e.preventDefault(); e.returnValue = ""; }
   });
 
   // Sincronización básica entre pestañas del mismo navegador cuando otra pestaña actualiza localStorage
