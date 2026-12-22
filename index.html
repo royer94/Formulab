@@ -1602,7 +1602,7 @@ select.input{cursor:pointer;appearance:none;
         </div>
         <div>
           <label class="fl">Merma / Proceso (%)</label>
-          <input class="input" type="number" id="lote-merma" value="0" min="0" max="50" step="0.5" oninput="renderLote()" style="font-family:var(--fm)">
+          <input class="input" type="number" id="lote-merma" value="0" min="0" max="95" step="0.5" oninput="renderLote()" style="font-family:var(--fm)">
         </div>
         <div>
           <label class="fl">Rendimiento Estimado</label>
@@ -6765,9 +6765,9 @@ function openLote(id){
   }
   const mermaInput = document.getElementById("lote-merma");
   if(mermaInput){
-    // Iniciar merma física de llenado en 0% por defecto para que lotes de 1 unidad (ej. 300g para kit de 300g)
-    // rindan 1 unidad exacta sin descontar el overhead financiero de la fórmula
-    mermaInput.value = 0;
+    // Tomar por defecto la merma establecida en la fórmula (f.overhead), con límite seguro < 100%
+    const rawMerma = parseFloat(activeFormula.overhead);
+    mermaInput.value = (!isNaN(rawMerma) && rawMerma >= 0) ? Math.min(95, rawMerma) : 0;
   }
 
   // Pre-cargar N° de Lote Oficial secuencial del día para que BMR (PDF) y Descontar Stock compartan el mismo código
