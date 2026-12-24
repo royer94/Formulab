@@ -4136,6 +4136,25 @@ function buildUniqueErpCatalogItems(){
   return items;
 }
 
+function showErpSyncNotice(message, isError = false){
+  const existing = document.getElementById("formulab-erp-sync-notice");
+  if (existing) existing.remove();
+  const el = document.createElement("div");
+  el.id = "formulab-erp-sync-notice";
+  el.style.cssText = `position:fixed;bottom:20px;right:20px;z-index:10050;max-width:360px;padding:12px 16px;border-radius:10px;font-size:13px;font-weight:500;line-height:1.4;box-shadow:0 10px 30px rgba(0,0,0,.28);display:flex;align-items:flex-start;gap:10px;color:#fff;background:${isError ? "#b42318" : "#1f5f3a"};border:1px solid ${isError ? "#f04438" : "#34a853"}`;
+  const txt = document.createElement("div");
+  txt.textContent = message;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.textContent = "✕";
+  closeBtn.style.cssText = "background:none;border:none;color:#fff;cursor:pointer;font-size:14px;padding:0 2px;opacity:.85";
+  closeBtn.onclick = () => el.remove();
+  el.appendChild(txt);
+  el.appendChild(closeBtn);
+  document.body.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, isError ? 9000 : 5500);
+}
+
 let _erpAutoSyncTimer = null;
 function scheduleAutoSyncToERP(reason = "auto"){
   if (_erpAutoSyncTimer) clearTimeout(_erpAutoSyncTimer);
@@ -4158,12 +4177,20 @@ function scheduleAutoSyncToERP(reason = "auto"){
         body: JSON.stringify(bodyObj)
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const total = data.total_stored || payloadItems.length;
         console.log(`[FormuLab AutoSync -> ERP] OK (${payloadItems.length} insumos, motivo: ${reason}, modo: ${isDelete ? 'replace' : 'merge'})`);
+        if (!isStartupHeal) {
+          showErpSyncNotice(`✓ Confirmado: cambios sincronizados con el ERP (${total} insumos).`);
+        }
       } else {
+        const errData = await res.json().catch(() => ({}));
         console.warn(`[FormuLab AutoSync -> ERP] HTTP ${res.status}`);
+        showErpSyncNotice(`⚠️ No se pudo confirmar la sincronización con el ERP (HTTP ${res.status}${errData.error ? `: ${errData.error}` : ""}).`, true);
       }
     } catch (err) {
       console.warn("[FormuLab AutoSync -> ERP] error:", err.message);
+      showErpSyncNotice(`⚠️ Error al sincronizar con el ERP: ${err.message}`, true);
     }
   }, 1500);
 }
