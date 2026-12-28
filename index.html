@@ -4231,7 +4231,7 @@ async function autoPullNewerPurchasesFromERP(force = false){
 
       const local = priceDB[dbKey];
       const erpTs = Date.parse(item.updated_at || "") || 0;
-      const localTs = Number(local._erpSyncedAt || local.updatedAt || 0);
+      const localTs = Math.max(Number(local._erpSyncedAt || 0), Number(local.updatedAt || 0), Number(local.ts || 0));
       if (!erpTs || erpTs <= localTs) return;
 
       const erpStock = (item.stock !== undefined && item.stock !== null && !isNaN(Number(item.stock))) ? Number(item.stock) : null;
@@ -4246,6 +4246,7 @@ async function autoPullNewerPurchasesFromERP(force = false){
       if (!stockChanged && !costChanged) return;
 
       if (stockChanged) local.stock = erpStock;
+      local.ts = Math.max(Number(local.ts || 0), erpTs);
       if (costChanged) {
         local.precio = erpCost;
         if (typeof propagateIngredientPriceToFormulas === "function") {
@@ -9624,18 +9625,24 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
         Object.entries(priceDB).forEach(([k, localP]) => {
           if(!localP || typeof localP !== "object") return;
           const delTs = deletedMeta.insumos[k] || 0;
-          const localTs = localP.ts || 0;
+          const localTs = Math.max(Number(localP.ts || 0), Number(localP.updatedAt || 0), Number(localP._erpSyncedAt || 0));
           if(delTs > localTs) return;
           const remoteP = mergedPriceDB[k];
           if(!remoteP){
             mergedPriceDB[k] = localP;
             hadLocalNewerPrice = true;
           } else {
-            const remoteTs = remoteP.ts || 0;
-            if(localTs >= remoteTs || localP._isCatalog){
+            const remoteTs = Math.max(Number(remoteP.ts || 0), Number(remoteP.updatedAt || 0), Number(remoteP._erpSyncedAt || 0));
+            const isCatFlag = Boolean(remoteP._isCatalog || localP._isCatalog);
+            const isOfiFlag = Boolean(remoteP.esOficial || localP.esOficial);
+            if(localTs >= remoteTs){
               mergedPriceDB[k] = Object.assign({}, remoteP, localP);
               if(localTs > remoteTs) hadLocalNewerPrice = true;
+            } else {
+              mergedPriceDB[k] = Object.assign({}, localP, remoteP);
             }
+            if(isCatFlag) mergedPriceDB[k]._isCatalog = true;
+            if(isOfiFlag) mergedPriceDB[k].esOficial = true;
           }
         });
         priceDB = mergedPriceDB;
