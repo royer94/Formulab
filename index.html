@@ -2039,28 +2039,33 @@ function lookupOfficialInci(nombre){
   const k = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   if(!k) return null;
 
-  // 1. Prioridad: base de datos personalizada del usuario (customInciDB)
-  if(typeof customInciDB !== "undefined" && customInciDB && customInciDB[k] && customInciDB[k].inci && !isPlaceholderInci(customInciDB[k].inci)){
-    return Object.assign({ source: "custom" }, customInciDB[k]);
-  }
-
-  // 2. Coincidencia exacta en la BD interna oficial
-  const exact = _SORTED_INCI_RULES.find(r => r.normKey === k);
-  if(exact) return Object.assign({ source: "builtin" }, exact);
-
-  // 3. Coincidencia por límite de palabra (la más larga/específica primero)
-  for(const rule of _SORTED_INCI_RULES){
-    if(rule.normKey.length < 4) continue;
-    const escaped = rule.normKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`);
-    if(re.test(k)){
-      return Object.assign({ source: "builtin" }, rule);
+  // 1. Buscar primero en la BD interna oficial (exacta y luego límite de palabra más específico)
+  let builtinMatch = _SORTED_INCI_RULES.find(r => r.normKey === k) || null;
+  if(!builtinMatch){
+    for(const rule of _SORTED_INCI_RULES){
+      if(rule.normKey.length < 4) continue;
+      const escaped = rule.normKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`);
+      if(re.test(k)){
+        builtinMatch = rule;
+        break;
+      }
     }
   }
+
+  // 2. BD personalizada del usuario: solo sobrescribe la BD oficial si fue corregida manualmente (manual === true)
+  const custom = (typeof customInciDB !== "undefined" && customInciDB) ? customInciDB[k] : null;
+  if(custom && custom.inci && !isPlaceholderInci(custom.inci)){
+    if(custom.manual === true || !builtinMatch){
+      return Object.assign({ source: "custom" }, custom);
+    }
+  }
+
+  if(builtinMatch) return Object.assign({ source: "builtin" }, builtinMatch);
   return null;
 }
 
-function rememberCustomInci(nombre, inci, fase = "", density = null){
+function rememberCustomInci(nombre, inci, fase = "", density = null, opts = {}){
   const n = String(nombre || "").trim();
   const inc = String(inci || "").trim();
   if(!n || isPlaceholderInci(inc)) return false;
@@ -2069,14 +2074,16 @@ function rememberCustomInci(nombre, inci, fase = "", density = null){
   if(!k) return false;
   const dNum = parseFloat(density);
   const existing = customInciDB[k];
+  const isManual = Boolean(opts && opts.manual);
   const next = {
     nombre: n,
     inci: inc,
     fase: fase || existing?.fase || "",
     density: (!isNaN(dNum) && dNum > 0) ? dNum : (existing?.density || null),
+    manual: isManual || Boolean(existing?.manual && existing?.inci === inc),
     ts: Date.now()
   };
-  const changed = !existing || existing.inci !== next.inci || existing.density !== next.density || existing.fase !== next.fase;
+  const changed = !existing || existing.inci !== next.inci || existing.density !== next.density || existing.fase !== next.fase || existing.manual !== next.manual;
   customInciDB[k] = next;
   if(changed && typeof persistCustomInciDB === "function") persistCustomInciDB();
   return changed;
@@ -6154,7 +6161,7 @@ function autofillPrice(tr, opts = {}){
 
   if(source === "name-input" || source === "name-blur"){
     if(!nombre){
-      if(nameChanged) tr.dataset.lastNombre = "";
+      tr.dataset.lastNombre = "";
       return;
     }
     const officialInci = lookupOfficialInci(nombre);
@@ -6183,9 +6190,14 @@ function autofillPrice(tr, opts = {}){
         tr.dataset.lastNombre = curNameKey;
       }
     } else {
-      if(inciInput && !inciInput.dataset.manual && (!inciInput.value.trim() || isPlaceholderInci(inciInput.value))){
+      // Incluso si el nombre no cambió (ej. borrar y volver a poner el mismo ingrediente), corregir INCI si difiere de la BD oficial
+      if(inciInput && !inciInput.dataset.manual){
         const best = pickBestInci(found?.inci);
-        if(best) inciInput.value = best;
+        if(officialInci?.inci && inciInput.value.trim() !== officialInci.inci){
+          inciInput.value = officialInci.inci;
+        } else if((!inciInput.value.trim() || isPlaceholderInci(inciInput.value)) && best){
+          inciInput.value = best;
+        }
       }
       if(found){
         if(provInput && !provInput.value && (found.proveedor || (found.proveedores && [...found.proveedores][0]))) {
@@ -6220,9 +6232,9 @@ function autofillPrice(tr, opts = {}){
     }
   }
 
-  // Si el usuario corrigió/agregó un INCI manualmente, incorporarlo a la BD interna persistente
+  // Si el usuario corrigió/agregó un INCI manualmente, incorporarlo a la BD interna persistente con prioridad manual
   if(source === "inci-blur" && nombre && inciInput?.value.trim() && !isPlaceholderInci(inciInput.value)){
-    rememberCustomInci(nombre, inciInput.value.trim(), faseSel?.value || "", densInput?.value || null);
+    rememberCustomInci(nombre, inciInput.value.trim(), faseSel?.value || "", densInput?.value || null, { manual: true });
   }
 
   if(densInput && !densInput.value){
