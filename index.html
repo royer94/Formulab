@@ -463,6 +463,10 @@ select.input{cursor:pointer;appearance:none;
       <button class="nav-item" data-view="inci" onclick="showView('inci')" style="flex:1">🔍 Buscador INCI</button>
       <button class="btn-icon" title="Abrir en pestaña nueva" onclick="openViewNewTab('inci')" style="padding:6px 6px;font-size:12px;opacity:.7">↗</button>
     </div>
+    <div style="display:flex;align-items:center;gap:2px">
+      <button class="nav-item" data-view="glosario" onclick="showView('glosario')" style="flex:1">❓ Ayuda</button>
+      <button class="btn-icon" title="Abrir en pestaña nueva" onclick="openViewNewTab('glosario')" style="padding:6px 6px;font-size:12px;opacity:.7">↗</button>
+    </div>
     <button class="nav-item" data-view="settings" onclick="showView('settings')">⚙️ Ajustes & Integraciones</button>
     <button class="nav-item" id="theme-toggle-btn" onclick="toggleTheme()">🌙 Modo claro</button>
     <button class="nav-item" id="logout-btn" onclick="logoutUser()" style="color:var(--muted)" title="Cerrar sesión en este dispositivo">🚪 Cerrar sesión</button>
@@ -931,6 +935,35 @@ select.input{cursor:pointer;appearance:none;
       </thead>
       <tbody id="prod-tbody"></tbody>
     </table>
+  </div>
+</div>
+
+<!-- CENTRO DE AYUDA (GUÍA + VOCABULARIO) -->
+<div id="view-glosario" class="view">
+  <div class="page-header">
+    <h1>Centro de Ayuda</h1>
+    <p>Guía práctica de cada funcionalidad de FormuLab y vocabulario de siglas y términos técnicos.</p>
+  </div>
+  <div class="tab-row" style="margin-bottom:18px">
+    <button class="tab active" id="ayuda-tab-btn-guia" onclick="switchAyudaTab('guia')">🧭 Guía de Funciones</button>
+    <button class="tab" id="ayuda-tab-btn-vocab" onclick="switchAyudaTab('vocab')">📖 Vocabulario & Siglas</button>
+  </div>
+  <div id="ayuda-panel-guia">
+    <div id="ayuda-guia-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px"></div>
+  </div>
+  <div id="ayuda-panel-vocab" style="display:none">
+    <div class="toolbar" style="margin-bottom:14px">
+      <input class="input" type="text" id="glosario-search" placeholder="Buscar sigla o término (ej: INCI, BOM, ERP, CSV…)" oninput="renderGlosario()" style="max-width:320px">
+      <select class="input" id="glosario-cat" onchange="renderGlosario()" style="max-width:210px">
+        <option value="">Todas las categorías</option>
+        <option value="Formulación">Formulación cosmética</option>
+        <option value="Calidad & Normativa">Calidad & Normativa</option>
+        <option value="ERP & Inventario">ERP & Inventario</option>
+        <option value="Archivos & Tecnología">Archivos & Tecnología</option>
+      </select>
+    </div>
+    <div id="glosario-count" style="font-size:12px;color:var(--muted);margin-bottom:14px"></div>
+    <div id="glosario-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px"></div>
   </div>
 </div>
 
@@ -5389,6 +5422,119 @@ function showView(name){
     populateProductionFilters();
     renderProductionLogs();
   }
+  if(name==="glosario"){
+    renderAyudaGuia();
+    renderGlosario();
+  }
+}
+
+const AYUDA_FUNCIONES = [
+  { icon: "🧪", title: "Mis Fórmulas & Tarjetas", desc: "Vista principal de tu biblioteca. Permite buscar por nombre, ingrediente, INCI o proveedor; filtrar por categoría o estado (Borrador, Activa, Revisión, Obsoleta); y ordenar por fecha de última modificación, nombre o costo. Desde cada tarjeta puedes abrir Lote, Procedimiento, Duplicar, Experto o el menú Exportar ▾." },
+  { icon: "✏️", title: "Editor de Fórmulas & Kits", desc: "Crea o modifica fórmulas con fases (A–F), porcentajes (verificando que sumen 100%), costos automáticos por lote de referencia, overhead/merma, margen, PVP y presentaciones (ej. 100 g, 300 g). También soporta modo Kit/Multipack con sub-fórmulas. Al guardar, permaneces en el editor con aviso de confirmación." },
+  { icon: "🧬", title: "Base Interna de INCI & Densidades", desc: "Al escribir un ingrediente, FormuLab asigna automáticamente su INCI oficial, fase sugerida y densidad típica (g/mL) desde su catálogo interno. Si corriges manualmente un INCI o la IA descubre uno nuevo, se aprende y guarda en tu cuenta para próximas fórmulas." },
+  { icon: "📦", title: "Lotes & Guía BMR (PDF)", desc: "Calcula el pesaje exacto para un tamaño de lote o número de unidades. Toma por defecto la merma configurada en la fórmula, calcula empaques requeridos, genera la guía imprimible BMR (BPM/INVIMA) y permite descontar materias primas y empaques sincronizando el lote con el ERP." },
+  { icon: "🏭", title: "Registro de Producción", desc: "Historial completo de lotes fabricados con código oficial, fecha, operario, QA, costos unitario/total y estado de sincronización con el ERP. Desde aquí puedes reimprimir el BMR, cargar lotes manuales históricos, filtrar por mes o exportar a CSV." },
+  { icon: "🗂️", title: "Catálogo de Insumos & ERP", desc: "Administra todas las materias primas y empaques con SKU, INCI, densidad, proveedor, último costo, stock actual y stock mínimo. Incluye alertas de compra/reposición, ajuste rápido (±), edición, unificación de duplicados, depuración de fantasmas y sincronización bidireccional con el ERP." },
+  { icon: "🔍", title: "Buscador INCI", desc: "Consulta rápida con IA para obtener el nombre INCI, función cosmética, fase habitual, rango recomendado de uso y restricciones de cualquier ingrediente antes de agregarlo a una fórmula." },
+  { icon: "✦", title: "Asistente IA, Experto & Simular", desc: "El botón flotante de chat responde consultas en tiempo real usando tus fórmulas, stock, costos y lotes. En cada fórmula, «Experto» abre un chat técnico especializado y dentro de su encabezado tienes «Simular» para generar un análisis rápido de estabilidad y compatibilidad." },
+  { icon: "📥", title: "Exportar, Importar & Respaldos", desc: "Desde cada tarjeta (menú Exportar ▾) puedes bajar la fórmula en CSV, respaldo JSON individual o estructura BOM para ERPs externos. Desde la barra superior puedes exportar/importar todo en JSON o extraer fórmulas desde archivos Word/Excel con ayuda de IA." },
+  { icon: "⚙️", title: "Ajustes & Sincronización en la Nube", desc: "Muestra el estado de conexión con IA y permite configurar el endpoint ERP. Todos tus cambios se guardan automáticamente en tu navegador (localStorage) y en la nube (Firestore) bajo tu cuenta, respetando siempre la modificación más reciente entre dispositivos." }
+];
+
+function switchAyudaTab(tab){
+  const gPanel = document.getElementById("ayuda-panel-guia");
+  const vPanel = document.getElementById("ayuda-panel-vocab");
+  const gBtn = document.getElementById("ayuda-tab-btn-guia");
+  const vBtn = document.getElementById("ayuda-tab-btn-vocab");
+  const isVocab = tab === "vocab";
+  if(gPanel) gPanel.style.display = isVocab ? "none" : "block";
+  if(vPanel) vPanel.style.display = isVocab ? "block" : "none";
+  if(gBtn) gBtn.classList.toggle("active", !isVocab);
+  if(vBtn) vBtn.classList.toggle("active", isVocab);
+  if(isVocab) renderGlosario();
+}
+
+function renderAyudaGuia(){
+  const grid = document.getElementById("ayuda-guia-grid");
+  if(!grid) return;
+  grid.innerHTML = AYUDA_FUNCIONES.map(item => `
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:8px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font-size:18px;line-height:1">${item.icon}</span>
+        <strong style="font-family:var(--fh);font-size:15.5px;font-weight:500;color:var(--text)">${esc(item.title)}</strong>
+      </div>
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.55">${esc(item.desc)}</p>
+    </div>
+  `).join("");
+}
+
+const GLOSARIO_TERMS = [
+  // Archivos & Tecnología
+  { term: "CSV", full: "Comma-Separated Values", cat: "Archivos & Tecnología", desc: "Archivo de texto en tabla (separado por comas o punto y coma) que se abre fácil en Excel o Google Sheets. Se usa para exportar fórmulas, listas de compras e inventario." },
+  { term: "JSON", full: "JavaScript Object Notation", cat: "Archivos & Tecnología", desc: "Formato estructurado que guarda todos los detalles de una fórmula o respaldo completo sin perder datos. Ideal para copias de seguridad y reimportar en FormuLab." },
+  { term: "API", full: "Application Programming Interface", cat: "Archivos & Tecnología", desc: "Puente de comunicación automático entre dos programas. Permite que FormuLab envíe lotes e intercambie insumos en vivo con el ERP sin usar archivos manuales." },
+  { term: "API Key / Token", full: "Clave de autenticación", cat: "Archivos & Tecnología", desc: "Contraseña secreta que identifica y autoriza a una app para conectarse a un servicio externo (como el ERP o la IA). Nunca debe compartirse públicamente." },
+  { term: "Firestore", full: "Base de datos en la nube (Firebase)", cat: "Archivos & Tecnología", desc: "Donde se guardan automáticamente tus fórmulas, insumos, categorías y lotes asociados a tu cuenta, para verlos actualizados en cualquier navegador o dispositivo." },
+  { term: "LocalStorage", full: "Almacenamiento local del navegador", cat: "Archivos & Tecnología", desc: "Memoria temporal del propio navegador que mantiene una copia de respaldo en tu equipo para trabajar más rápido incluso si se cae el internet momentáneamente." },
+
+  // ERP & Inventario
+  { term: "ERP", full: "Enterprise Resource Planning", cat: "ERP & Inventario", desc: "Sistema central de gestión del negocio (en tu caso, Frescura Natural Admin). Controla ventas, productos terminados, gastos, clientes, compras e inventario." },
+  { term: "BOM", full: "Bill of Materials (Lista de Materiales)", cat: "ERP & Inventario", desc: "Desglose exacto de todas las materias primas, cantidades y empaques necesarios para fabricar un lote o producto terminado. Sirve para integrar con ERPs externos." },
+  { term: "SKU", full: "Stock Keeping Unit", cat: "ERP & Inventario", desc: "Código único que identifica cada materia prima o empaque (ej: MP-X-OLIV-CKMI o EMP-FRAS-YD6Q) para evitar confusiones cuando dos insumos tienen nombres parecidos." },
+  { term: "PEPS / FIFO", full: "Primero en Entrar, Primero en Salir", cat: "ERP & Inventario", desc: "Método de inventario y costeo donde las unidades o lotes que entraron primero son los que salen primero al vender, permitiendo calcular el costo real por lote." },
+  { term: "Stock Mínimo", full: "Nivel de alerta de reposición", cat: "ERP & Inventario", desc: "Cantidad mínima que deseas mantener de un insumo. Cuando el stock actual baja de ese número, FormuLab lo marca como Bajo para recordarte comprar antes de agotarlo." },
+  { term: "Overhead / Merma", full: "Pérdida operativa o de proceso (%)", cat: "ERP & Inventario", desc: "Porcentaje extra que cubre pérdidas inevitables al pesar, calentar, mezclar o envasar (restos en recipientes, pipetas, evaporación). También se usa como valor inicial en cada lote." },
+  { term: "PVP", full: "Precio de Venta al Público", cat: "ERP & Inventario", desc: "Precio final sugerido o cobrado al cliente por cada presentación, calculado a partir del costo total y el margen de ganancia configurado." },
+  { term: "Margen", full: "Margen de ganancia (%)", cat: "ERP & Inventario", desc: "Porcentaje de utilidad que buscas sobre el costo del producto para definir el PVP de cada presentación." },
+
+  // Formulación Cosmética
+  { term: "INCI", full: "International Nomenclature of Cosmetic Ingredients", cat: "Formulación", desc: "Nombre científico y estándar internacional obligatorio de cada ingrediente en las etiquetas cosméticas (ej: Agua destilada → Aqua, Aceite de rosa mosqueta → Rosa Canina Fruit Oil)." },
+  { term: "Fase (A–F)", full: "Grupo de adición en la fórmula", cat: "Formulación", desc: "Clasificación de ingredientes según cómo se mezclan y en qué momento se agregan: A (Acuosa), B (Oleosa), C (Emulsión), D (Final/frío), E (Activos) y F (Sólidos)." },
+  { term: "Densidad (g/mL)", full: "Masa por unidad de volumen", cat: "Formulación", desc: "Indica cuántos gramos pesa 1 mililitro de un insumo (ej: agua = 1.0, aceite de jojoba ≈ 0.865, glicerina ≈ 1.261). Es clave para convertir correctamente mL/L a gramos." },
+  { term: "Granel", full: "Masa del producto sin envasar", cat: "Formulación", desc: "Cantidad total de la crema, sérum o mezcla líquida/sólida fabricada antes de repartirla en frascos, potes o barras individuales." },
+  { term: "pH", full: "Potencial de Hidrógeno", cat: "Formulación", desc: "Medida de acidez o alcalinidad de 0 a 14. Permite verificar que un producto sea seguro y compatible con la piel o el cabello (ej: cremas faciales suelen buscar pH 5.0–5.5)." },
+  { term: "Emulsión", full: "Mezcla estable de agua y aceite", cat: "Formulación", desc: "Unión homogénea de ingredientes acuosos (fase A) y oleosos (fase B) lograda mediante un emulsionante (como Olivemuls u Olivem 1000)." },
+  { term: "Tensioactivo", full: "Agente limpiador / espumante", cat: "Formulación", desc: "Ingrediente que genera espuma y ayuda a retirar grasa o suciedad (ej: SCI o solución CAPB 30% en champús sólidos y jabones)." },
+  { term: "Conservante", full: "Sistema de preservación antimicrobiana", cat: "Formulación", desc: "Sustancia que evita el crecimiento de hongos, levaduras o bacterias en productos con agua o extractos (ej: Euxyl K 903, sorbato de potasio)." },
+  { term: "Activo", full: "Ingrediente funcional principal", cat: "Formulación", desc: "Componente que aporta el beneficio cosmético específico a la piel o cabello (ej: niacinamida, extracto de aloe vera, vitamina E)." },
+
+  // Calidad & Normativa
+  { term: "BMR", full: "Batch Manufacturing Record", cat: "Calidad & Normativa", desc: "Guía oficial e imprimible de fabricación de un lote. Registra pesaje teórico vs. real, insumos, controles de pH, operario y firma de liberación." },
+  { term: "BPM", full: "Buenas Prácticas de Manufactura", cat: "Calidad & Normativa", desc: "Conjunto de normas de higiene, limpieza, despeje de línea, calibración de balanzas y trazabilidad exigidas en laboratorios cosméticos." },
+  { term: "QA", full: "Quality Assurance (Aseguramiento de Calidad)", cat: "Calidad & Normativa", desc: "Persona o proceso encargado de verificar y aprobar que cada lote cumpla con los estándares de aspecto, olor, pH y rendimiento antes de distribuirlo." },
+  { term: "Lote", full: "Código único de producción", cat: "Calidad & Normativa", desc: "Identificador secuencial del día (ej: LOT-20261228-01) que permite rastrear qué materias primas y en qué fecha se fabricó cada tanda." },
+  { term: "INVIMA", full: "Instituto Nacional de Vigilancia de Medicamentos y Alimentos", cat: "Calidad & Normativa", desc: "Autoridad sanitaria en Colombia que regula los productos cosméticos, su etiquetado INCI y las condiciones de fabricación." },
+  { term: "Decisión 516", full: "Normativa Andina de Cosméticos", cat: "Calidad & Normativa", desc: "Reglamento técnico de la Comunidad Andina (Colombia, Ecuador, Perú, Bolivia) que define requisitos de notificación sanitaria y listado INCI." },
+  { term: "IFRA", full: "International Fragrance Association", cat: "Calidad & Normativa", desc: "Estándar internacional de seguridad que establece los límites máximos recomendados de fragancias y aceites esenciales según el tipo de producto." }
+];
+
+function renderGlosario(){
+  const grid = document.getElementById("glosario-grid");
+  const countEl = document.getElementById("glosario-count");
+  if(!grid) return;
+  const q = (document.getElementById("glosario-search")?.value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const cat = document.getElementById("glosario-cat")?.value || "";
+  const list = GLOSARIO_TERMS.filter(item => {
+    if(cat && item.cat !== cat) return false;
+    if(!q) return true;
+    const hay = `${item.term} ${item.full} ${item.cat} ${item.desc}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    return hay.includes(q);
+  });
+  if(countEl) countEl.textContent = `${list.length} término${list.length === 1 ? "" : "s"} ${q || cat ? "encontrado" + (list.length === 1 ? "" : "s") : "en el glosario"}`;
+  if(!list.length){
+    grid.innerHTML = `<div style="grid-column:1/-1;color:var(--muted);padding:32px;text-align:center">No se encontraron términos para tu búsqueda.</div>`;
+    return;
+  }
+  grid.innerHTML = list.map(item => `
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="font-family:var(--fm);font-size:14.5px;color:var(--accent)">${esc(item.term)}</strong>
+        <span style="font-size:10px;padding:2px 8px;border-radius:10px;background:var(--surface2);color:var(--muted);border:1px solid var(--border)">${esc(item.cat)}</span>
+      </div>
+      <div style="font-size:11.5px;font-weight:600;color:var(--text);opacity:.85">${esc(item.full)}</div>
+      <p style="font-size:12.5px;color:var(--muted);line-height:1.5;margin-top:2px">${esc(item.desc)}</p>
+    </div>
+  `).join("");
 }
 
 function setFilter(val){
