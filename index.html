@@ -48,12 +48,12 @@ body[data-theme="light"] .nav-item.active{
   background:linear-gradient(90deg,rgba(91,138,18,.14),rgba(91,138,18,.03));
   border-left:2px solid var(--accent);
 }
-body{background:var(--bg);color:var(--text);font-family:var(--fb);min-height:100vh;display:flex;font-size:15px;line-height:1.5}
+body{background:var(--bg);color:var(--text);font-family:var(--fb);height:100vh;overflow:hidden;display:flex;font-size:15px;line-height:1.5}
 #sidebar,#main{zoom:1.06}
 
 /* SIDEBAR */
 #sidebar{width:230px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--border);
-  display:flex;flex-direction:column;padding:26px 18px;position:sticky;top:0;height:100vh;overflow-y:auto}
+  display:flex;flex-direction:column;padding:26px 18px;position:sticky;top:0;height:calc(100vh / 1.06);overflow-y:auto;overscroll-behavior:contain}
 .logo{display:flex;align-items:center;gap:10px;margin-bottom:26px;text-decoration:none}
 .logo-mark{font-size:26px;color:var(--accent)}.logo-text{font-family:var(--fh);font-size:20px;font-weight:300}
 nav{display:flex;flex-direction:column;gap:2px;flex:1}
@@ -71,7 +71,7 @@ nav{display:flex;flex-direction:column;gap:2px;flex:1}
 .stat-label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
 
 /* MAIN */
-#main{flex:1;padding:38px 46px;overflow-y:auto;min-height:100vh;
+#main{flex:1;padding:38px 46px;overflow-y:auto;height:calc(100vh / 1.06);overscroll-behavior:contain;
   background-image:radial-gradient(circle at 95% 5%, rgba(200,240,74,.03) 0%, transparent 40%),
     radial-gradient(circle at 5% 95%, rgba(155,110,240,.03) 0%, transparent 40%)}
 .page-header{margin-bottom:26px}.page-header h1{font-family:var(--fh);font-size:30px;font-weight:300}
