@@ -59,12 +59,12 @@ body{background:var(--bg);color:var(--text);font-family:var(--fb);min-height:100
 nav{display:flex;flex-direction:column;gap:2px;flex:1}
 .nav-section{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;padding:12px 12px 5px}
 .nav-item{background:none;border:none;color:var(--muted);text-align:left;padding:9px 12px;border-radius:var(--radius);
-  font-family:var(--fb);font-size:13.5px;cursor:pointer;display:flex;align-items:center;gap:9px;transition:all .15s;width:100%}
-.nav-item:hover{background:var(--surface2);color:var(--text)}.nav-item.active{background:var(--surface2);color:var(--accent)}
+  font-family:var(--fb);font-size:13.5px;cursor:pointer;display:flex;align-items:center;gap:9px;transition:background-color .16s ease,color .16s ease,transform .16s ease;width:100%}
+.nav-item:hover{background:var(--surface2);color:var(--text);transform:translateX(2px)}.nav-item.active{background:var(--surface2);color:var(--accent)}
 .nav-cats{display:flex;flex-direction:column;gap:1px;margin-left:6px}
 .nav-cat{background:none;border:none;color:var(--muted);text-align:left;padding:6px 12px;border-radius:8px;
-  font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;transition:all .15s;width:100%}
-.nav-cat:hover{color:var(--text);background:var(--surface2)}.nav-cat.active{color:var(--accent)}
+  font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;transition:background-color .16s ease,color .16s ease,transform .16s ease;width:100%}
+.nav-cat:hover{color:var(--text);background:var(--surface2);transform:translateX(2px)}.nav-cat.active{color:var(--accent)}
 .nav-cat-count{font-family:var(--fm);font-size:10px;background:var(--surface2);border-radius:10px;padding:1px 6px}
 .sidebar-stats{display:flex;gap:14px;padding-top:18px;border-top:1px solid var(--border);margin-top:14px}
 .stat-num{font-family:var(--fm);font-size:20px;color:var(--accent);display:block}
@@ -76,7 +76,13 @@ nav{display:flex;flex-direction:column;gap:2px;flex:1}
     radial-gradient(circle at 5% 95%, rgba(155,110,240,.03) 0%, transparent 40%)}
 .page-header{margin-bottom:26px}.page-header h1{font-family:var(--fh);font-size:30px;font-weight:300}
 .page-header p{color:var(--muted);font-size:13px;margin-top:5px}
-.view{display:none}.view.active{display:block}
+@keyframes viewFadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.view{display:none}.view.active{display:block;animation:viewFadeIn .22s cubic-bezier(.22,1,.36,1)}
+@media (prefers-reduced-motion:reduce){
+  .view.active{animation:none}
+  .nav-item,.nav-cat,.formula-card{transition:none!important}
+  .nav-item:hover,.nav-cat:hover,.formula-card:hover{transform:none!important}
+}
 .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:22px}
 
 /* STATUS */
@@ -125,8 +131,8 @@ select.input{cursor:pointer;appearance:none;
 /* FORMULA CARDS */
 .formula-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:18px}
 .formula-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;
-  padding:20px;display:flex;flex-direction:column;gap:11px;transition:border-color .2s}
-.formula-card:hover{border-color:var(--accent)}
+  padding:20px;display:flex;flex-direction:column;gap:11px;transition:border-color .2s ease,transform .18s ease,box-shadow .18s ease}
+.formula-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 8px 22px rgba(0,0,0,.14)}
 .card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
 .card-name{font-family:var(--fh);font-size:16px;font-weight:300}
 .card-meta{font-size:11px;color:var(--muted);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
