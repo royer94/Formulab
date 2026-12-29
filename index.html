@@ -1840,8 +1840,247 @@ const COSMETIC_DENSITIES = [
   { keys: ["cosgard", "geogard 221", "benzyl alcohol"], density: 1.050 },
   { keys: ["sharomix"], density: 1.080 },
   { keys: ["euxyl pe 9010", "phenoxyethanol", "fenoxietanol"], density: 1.107 },
-  { keys: ["vitamina e", "tocoferol", "tocopherol", "tocopheryl acetate"], density: 0.950 }
+  { keys: ["vitamina e", "tocoferol", "tocopherol", "tocopheryl acetate"], density: 0.950 },
+
+  // ─── Aceites Vegetales y Extractos Adicionales ───
+  { keys: ["neem", "azadirachta indica"], density: 0.920 },
+  { keys: ["calendula", "calendula officinalis"], density: 0.920 },
+  { keys: ["sacha inchi", "plukenetia volubilis"], density: 0.928 },
+  { keys: ["moringa", "moringa oleifera"], density: 0.910 },
+  { keys: ["canamo", "hemp", "cannabis sativa"], density: 0.925 },
+  { keys: ["chia", "salvia hispanica"], density: 0.930 },
+  { keys: ["baobab", "adansonia digitata"], density: 0.915 },
+  { keys: ["marula", "sclerocarya birrea"], density: 0.915 },
+  { keys: ["zanahoria", "daucus carota"], density: 0.920 },
+  { keys: ["pepino", "cucumis sativus"], density: 1.010 },
+  { keys: ["te verde", "camellia sinensis"], density: 1.020 },
+  { keys: ["extracto de aloe", "aloe vera", "aloe barbadensis"], density: 1.010 },
+  { keys: ["extracto de manzanilla"], density: 1.030 },
+  { keys: ["extracto de calendula"], density: 1.030 },
+  { keys: ["extracto de avena", "avena sativa"], density: 1.030 },
+  { keys: ["extracto de romero"], density: 1.020 },
+  { keys: ["extracto de lavanda"], density: 1.020 },
+  { keys: ["extracto de sandalo", "sandalo", "santalum"], density: 0.970 },
+  { keys: ["extracto de pino", "pino", "pinus"], density: 0.870 },
+  { keys: ["eucaliptol", "eucalyptol", "cineole"], density: 0.922 },
+  { keys: ["palo santo", "bursera graveolens"], density: 0.880 },
+  { keys: ["hidrolato de rosas", "agua de rosas", "rosa damascena"], density: 1.000 },
+  { keys: ["hidrolato de hamamelis", "hamamelis"], density: 1.000 },
+  { keys: ["hidrolato de lavanda"], density: 1.000 },
+
+  // ─── Ceras, Alcoholes Grasos y Mantecas ───
+  { keys: ["cera de abejas", "beeswax", "cera alba", "cera flava"], density: 0.960 },
+  { keys: ["cera carnauba", "copernicia cerifera"], density: 0.990 },
+  { keys: ["cera candelilla", "euphorbia cerifera"], density: 0.980 },
+  { keys: ["alcohol cetilico", "cetyl alcohol"], density: 0.810 },
+  { keys: ["alcohol cetearilico", "cetearyl alcohol"], density: 0.810 },
+  { keys: ["alcohol estearilico", "stearyl alcohol"], density: 0.812 },
+  { keys: ["acido estearico", "stearic acid"], density: 0.941 },
+  { keys: ["manteca de mango", "mangifera indica"], density: 0.910 },
+  { keys: ["manteca de cupuacu", "theobroma grandiflorum"], density: 0.910 },
+  { keys: ["manteca de murumuru", "astrocaryum murumuru"], density: 0.910 },
+  { keys: ["olivem 1000", "olivemuls", "cetearyl olivate", "sorbitan olivate"], density: 0.918 },
+  { keys: ["btms", "btms-50", "behentrimonium methosulfate"], density: 0.900 },
+
+  // ─── Conservantes, Gomas, Tensioactivos y Activos ───
+  { keys: ["euxyl k 903", "euxyl k903"], density: 1.045 },
+  { keys: ["sorbato de potasio", "potassium sorbate"], density: 1.360 },
+  { keys: ["benzoato de sodio", "sodium benzoate"], density: 1.440 },
+  { keys: ["acido citrico", "citric acid"], density: 1.665 },
+  { keys: ["acido salicilico", "salicylic acid"], density: 1.440 },
+  { keys: ["acido glicolico", "glycolic acid"], density: 1.270 },
+  { keys: ["acido hialuronico", "hialuronato", "sodium hyaluronate"], density: 1.005 },
+  { keys: ["niacinamida", "niacinamide", "vitamina b3"], density: 1.400 },
+  { keys: ["alantoina", "allantoin"], density: 1.450 },
+  { keys: ["urea"], density: 1.320 },
+  { keys: ["goma xantana", "xanthan gum"], density: 1.500 },
+  { keys: ["goma guar", "guar gum", "cyamopsis"], density: 1.000 },
+  { keys: ["sci", "sodium cocoyl isethionate"], density: 0.650 },
+  { keys: ["scs", "sodium coco sulfate"], density: 0.650 },
+  { keys: ["oxido de zinc", "zinc oxide"], density: 5.610 },
+  { keys: ["dioxido de titanio", "titanium dioxide"], density: 4.230 },
+  { keys: ["bicarbonato de sodio", "sodium bicarbonate"], density: 2.200 },
+  { keys: ["caolin", "kaolin", "arcilla blanca"], density: 2.600 },
+  { keys: ["bentonita", "bentonite"], density: 2.500 },
+  { keys: ["carbon activado", "charcoal"], density: 0.450 },
+  { keys: ["glicerina solida", "base de jabon"], density: 1.080 }
 ];
+
+// Base de datos interna oficial de INCIs cosméticos comunes (evita asignaciones erróneas)
+const COSMETIC_INCIS = [
+  // Acuosos / Solventes / Humectantes
+  { keys: ["agua destilada", "agua desionizada", "agua purificada", "agua"], inci: "Aqua", fase: "A - Acuosa", density: 1.000 },
+  { keys: ["glicerina liquida", "glicerina vegetal", "glicerina"], inci: "Glycerin", fase: "A - Acuosa", density: 1.261 },
+  { keys: ["propilenglicol", "propylene glycol"], inci: "Propylene Glycol", fase: "A - Acuosa", density: 1.036 },
+  { keys: ["propanediol", "zemea"], inci: "Propanediol", fase: "A - Acuosa", density: 1.053 },
+  { keys: ["butilenglicol", "butylene glycol"], inci: "Butylene Glycol", fase: "A - Acuosa", density: 1.004 },
+  { keys: ["alcohol etilico", "etanol", "alcohol 70", "alcohol 96"], inci: "Alcohol", fase: "D - Final", density: 0.810 },
+  { keys: ["hidrolato de rosas", "agua de rosas"], inci: "Rosa Damascena Flower Water", fase: "A - Acuosa", density: 1.000 },
+  { keys: ["hidrolato de hamamelis", "agua de hamamelis"], inci: "Hamamelis Virginiana Leaf Water", fase: "A - Acuosa", density: 1.000 },
+  { keys: ["hidrolato de lavanda", "agua de lavanda"], inci: "Lavandula Angustifolia Flower Water", fase: "A - Acuosa", density: 1.000 },
+  { keys: ["lactato de sodio"], inci: "Sodium Lactate", fase: "A - Acuosa", density: 1.320 },
+  { keys: ["pantenol", "d-panthenol", "d pantenol", "provitamina b5"], inci: "Panthenol", fase: "E - Activos", density: 1.200 },
+  // Aceites vegetales / Mantecas
+  { keys: ["aceite de rosa mosqueta", "rosa mosqueta"], inci: "Rosa Canina Fruit Oil", fase: "E - Activos", density: 0.924 },
+  { keys: ["aceite de jojoba", "jojoba"], inci: "Simmondsia Chinensis Seed Oil", fase: "B - Oleosa", density: 0.865 },
+  { keys: ["aceite de almendras dulces", "aceite de almendras"], inci: "Prunus Amygdalus Dulcis Oil", fase: "B - Oleosa", density: 0.915 },
+  { keys: ["aceite de argan", "argan"], inci: "Argania Spinosa Kernel Oil", fase: "B - Oleosa", density: 0.917 },
+  { keys: ["aceite de coco fraccionado", "triglicerido caprilico"], inci: "Caprylic/Capric Triglyceride", fase: "B - Oleosa", density: 0.925 },
+  { keys: ["aceite de coco"], inci: "Cocos Nucifera Oil", fase: "B - Oleosa", density: 0.920 },
+  { keys: ["aceite de oliva"], inci: "Olea Europaea Fruit Oil", fase: "B - Oleosa", density: 0.918 },
+  { keys: ["aceite de ricino", "aceite de castor"], inci: "Ricinus Communis Seed Oil", fase: "B - Oleosa", density: 0.961 },
+  { keys: ["aceite de girasol"], inci: "Helianthus Annuus Seed Oil", fase: "B - Oleosa", density: 0.920 },
+  { keys: ["aceite de aguacate"], inci: "Persea Gratissima Oil", fase: "B - Oleosa", density: 0.915 },
+  { keys: ["aceite semilla de uva", "aceite de semilla de uva", "pepita de uva"], inci: "Vitis Vinifera Seed Oil", fase: "B - Oleosa", density: 0.920 },
+  { keys: ["aceite de sesamo", "aceite de ajonjoli"], inci: "Sesamum Indicum Seed Oil", fase: "B - Oleosa", density: 0.922 },
+  { keys: ["aceite de macadamia"], inci: "Macadamia Integrifolia Seed Oil", fase: "B - Oleosa", density: 0.915 },
+  { keys: ["aceite de avellana"], inci: "Corylus Avellana Seed Oil", fase: "B - Oleosa", density: 0.915 },
+  { keys: ["aceite de onagra"], inci: "Oenothera Biennis Oil", fase: "B - Oleosa", density: 0.925 },
+  { keys: ["aceite de borraja"], inci: "Borago Officinalis Seed Oil", fase: "B - Oleosa", density: 0.925 },
+  { keys: ["aceite de neem"], inci: "Melia Azadirachta Seed Oil", fase: "B - Oleosa", density: 0.920 },
+  { keys: ["aceite de sacha inchi"], inci: "Plukenetia Volubilis Seed Oil", fase: "B - Oleosa", density: 0.928 },
+  { keys: ["aceite de moringa"], inci: "Moringa Oleifera Seed Oil", fase: "B - Oleosa", density: 0.910 },
+  { keys: ["aceite de canamo"], inci: "Cannabis Sativa Seed Oil", fase: "B - Oleosa", density: 0.925 },
+  { keys: ["aceite de calendula", "oleato de calendula"], inci: "Calendula Officinalis Flower Extract, Helianthus Annuus Seed Oil", fase: "B - Oleosa", density: 0.920 },
+  { keys: ["escualano", "escualano vegetal"], inci: "Squalane", fase: "B - Oleosa", density: 0.810 },
+  { keys: ["manteca de karite", "karite"], inci: "Butyrospermum Parkii Butter", fase: "B - Oleosa", density: 0.910 },
+  { keys: ["manteca de cacao"], inci: "Theobroma Cacao Seed Butter", fase: "B - Oleosa", density: 0.895 },
+  { keys: ["manteca de mango"], inci: "Mangifera Indica Seed Butter", fase: "B - Oleosa", density: 0.910 },
+  // Aceites esenciales
+  { keys: ["aceite esencial de lavanda", "aceite esencial lavanda"], inci: "Lavandula Angustifolia Oil", fase: "D - Final", density: 0.885 },
+  { keys: ["aceite esencial de arbol de te", "arbol de te", "tea tree"], inci: "Melaleuca Alternifolia Leaf Oil", fase: "D - Final", density: 0.895 },
+  { keys: ["aceite esencial de romero"], inci: "Rosmarinus Officinalis Leaf Oil", fase: "D - Final", density: 0.900 },
+  { keys: ["aceite esencial de menta", "menta piperita"], inci: "Mentha Piperita Oil", fase: "D - Final", density: 0.900 },
+  { keys: ["aceite esencial de eucalipto"], inci: "Eucalyptus Globulus Leaf Oil", fase: "D - Final", density: 0.915 },
+  { keys: ["aceite esencial de naranja", "naranja dulce"], inci: "Citrus Aurantium Dulcis Peel Oil", fase: "D - Final", density: 0.844 },
+  { keys: ["aceite esencial de limon"], inci: "Citrus Limon Peel Oil", fase: "D - Final", density: 0.852 },
+  { keys: ["aceite esencial de bergamota"], inci: "Citrus Bergamia Peel Oil", fase: "D - Final", density: 0.876 },
+  { keys: ["aceite esencial de mandarina"], inci: "Citrus Reticulata Peel Oil", fase: "D - Final", density: 0.850 },
+  { keys: ["aceite esencial de cedro"], inci: "Cedrus Atlantica Wood Oil", fase: "D - Final", density: 0.935 },
+  { keys: ["aceite esencial de incienso"], inci: "Boswellia Carterii Oil", fase: "D - Final", density: 0.875 },
+  { keys: ["aceite esencial de ylang ylang", "ylang ylang"], inci: "Cananga Odorata Flower Oil", fase: "D - Final", density: 0.930 },
+  { keys: ["aceite esencial de geranio"], inci: "Pelargonium Graveolens Flower Oil", fase: "D - Final", density: 0.890 },
+  { keys: ["aceite esencial de manzanilla"], inci: "Chamomilla Recutita Oil", fase: "D - Final", density: 0.905 },
+  { keys: ["aceite esencial de pachuli", "pachuli"], inci: "Pogostemon Cablin Leaf Oil", fase: "D - Final", density: 0.965 },
+  { keys: ["aceite esencial de lemongrass", "hierba limon"], inci: "Cymbopogon Flexuosus Oil", fase: "D - Final", density: 0.895 },
+  { keys: ["eucaliptol"], inci: "Eucalyptol", fase: "D - Final", density: 0.922 },
+  // Extractos botánicos
+  { keys: ["extracto de aloe vera", "aloe vera gel", "gel de aloe"], inci: "Aloe Barbadensis Leaf Extract", fase: "A - Acuosa", density: 1.010 },
+  { keys: ["extracto de manzanilla"], inci: "Chamomilla Recutita Flower Extract", fase: "E - Activos", density: 1.030 },
+  { keys: ["extracto de calendula"], inci: "Calendula Officinalis Flower Extract", fase: "E - Activos", density: 1.030 },
+  { keys: ["extracto de avena"], inci: "Avena Sativa Kernel Extract", fase: "E - Activos", density: 1.030 },
+  { keys: ["extracto de romero"], inci: "Rosmarinus Officinalis Leaf Extract", fase: "E - Activos", density: 1.020 },
+  { keys: ["extracto de pepino"], inci: "Cucumis Sativus Fruit Extract", fase: "E - Activos", density: 1.010 },
+  { keys: ["extracto de te verde"], inci: "Camellia Sinensis Leaf Extract", fase: "E - Activos", density: 1.020 },
+  // Ceras / Alcoholes grasos / Emulsionantes
+  { keys: ["cera de abejas amarilla", "cera de abejas blanca", "cera de abejas"], inci: "Cera Alba", fase: "B - Oleosa", density: 0.960 },
+  { keys: ["cera candelilla"], inci: "Euphorbia Cerifera Cera", fase: "B - Oleosa", density: 0.980 },
+  { keys: ["cera carnauba"], inci: "Copernicia Cerifera Cera", fase: "B - Oleosa", density: 0.990 },
+  { keys: ["alcohol cetilico"], inci: "Cetyl Alcohol", fase: "B - Oleosa", density: 0.810 },
+  { keys: ["alcohol cetearilico"], inci: "Cetearyl Alcohol", fase: "B - Oleosa", density: 0.810 },
+  { keys: ["alcohol estearilico"], inci: "Stearyl Alcohol", fase: "B - Oleosa", density: 0.812 },
+  { keys: ["acido estearico"], inci: "Stearic Acid", fase: "B - Oleosa", density: 0.941 },
+  { keys: ["olivemuls"], inci: "Potassium Olivoyl Hydrolyzed Wheat Protein, Cetearyl Olivate, Sorbitan Olivate", fase: "B - Oleosa", density: 0.918 },
+  { keys: ["olivem 1000"], inci: "Cetearyl Olivate, Sorbitan Olivate", fase: "B - Oleosa", density: 0.918 },
+  { keys: ["btms 50", "btms-50", "btms"], inci: "Behentrimonium Methosulfate, Cetyl Alcohol, Butylene Glycol", fase: "B - Oleosa", density: 0.900 },
+  { keys: ["polisorbato 20", "tween 20"], inci: "Polysorbate 20", fase: "C - Emulsión", density: 1.100 },
+  { keys: ["polisorbato 80", "tween 80"], inci: "Polysorbate 80", fase: "C - Emulsión", density: 1.080 },
+  // Tensioactivos / Espesantes
+  { keys: ["sci", "sodium cocoyl isethionate"], inci: "Sodium Cocoyl Isethionate", fase: "F - Sólido", density: 0.650 },
+  { keys: ["solucion capb 30", "betaina de coco", "cocamidopropil betaina", "coco betaina", "capb"], inci: "Cocamidopropyl Betaine", fase: "A - Acuosa", density: 1.050 },
+  { keys: ["coco glucoside"], inci: "Coco-Glucoside", fase: "A - Acuosa", density: 1.100 },
+  { keys: ["decyl glucoside"], inci: "Decyl Glucoside", fase: "A - Acuosa", density: 1.100 },
+  { keys: ["goma xantana", "xanthan gum"], inci: "Xanthan Gum", fase: "F - Sólido", density: 1.500 },
+  { keys: ["goma guar"], inci: "Cyamopsis Tetragonoloba Gum", fase: "F - Sólido", density: 1.000 },
+  // Conservantes / Ajustadores / Activos / Polvos
+  { keys: ["euxyl k 903", "euxyl k903"], inci: "Benzyl Alcohol, Benzoic Acid, Dehydroacetic Acid, Tocopherol", fase: "D - Final", density: 1.045 },
+  { keys: ["euxyl pe 9010"], inci: "Phenoxyethanol, Ethylhexylglycerin", fase: "D - Final", density: 1.107 },
+  { keys: ["cosgard", "geogard 221"], inci: "Dehydroacetic Acid, Benzyl Alcohol, Aqua", fase: "D - Final", density: 1.050 },
+  { keys: ["fenoxietanol"], inci: "Phenoxyethanol", fase: "D - Final", density: 1.107 },
+  { keys: ["sorbato de potasio"], inci: "Potassium Sorbate", fase: "D - Final", density: 1.360 },
+  { keys: ["benzoato de sodio"], inci: "Sodium Benzoate", fase: "D - Final", density: 1.440 },
+  { keys: ["vitamina e", "tocoferol"], inci: "Tocopherol", fase: "D - Final", density: 0.950 },
+  { keys: ["niacinamida", "vitamina b3"], inci: "Niacinamide", fase: "E - Activos", density: 1.400 },
+  { keys: ["alantoina"], inci: "Allantoin", fase: "E - Activos", density: 1.450 },
+  { keys: ["acido hialuronico", "hialuronato de sodio"], inci: "Sodium Hyaluronate", fase: "E - Activos", density: 1.005 },
+  { keys: ["acido citrico"], inci: "Citric Acid", fase: "A - Acuosa", density: 1.665 },
+  { keys: ["acido lactico"], inci: "Lactic Acid", fase: "D - Final", density: 1.200 },
+  { keys: ["acido salicilico"], inci: "Salicylic Acid", fase: "E - Activos", density: 1.440 },
+  { keys: ["acido glicolico"], inci: "Glycolic Acid", fase: "E - Activos", density: 1.270 },
+  { keys: ["urea"], inci: "Urea", fase: "E - Activos", density: 1.320 },
+  { keys: ["oxido de zinc"], inci: "Zinc Oxide", fase: "F - Sólido", density: 5.610 },
+  { keys: ["dioxido de titanio"], inci: "Titanium Dioxide", fase: "F - Sólido", density: 4.230 },
+  { keys: ["bicarbonato de sodio"], inci: "Sodium Bicarbonate", fase: "F - Sólido", density: 2.200 },
+  { keys: ["caolin", "arcilla blanca"], inci: "Kaolin", fase: "F - Sólido", density: 2.600 },
+  { keys: ["bentonita"], inci: "Bentonite", fase: "F - Sólido", density: 2.500 },
+  { keys: ["carbon activado"], inci: "Charcoal Powder", fase: "F - Sólido", density: 0.450 }
+];
+
+const _SORTED_INCI_RULES = COSMETIC_INCIS.flatMap(entry =>
+  entry.keys.map(k => ({
+    normKey: k.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase(),
+    inci: entry.inci,
+    fase: entry.fase || "",
+    density: entry.density || null
+  }))
+).sort((a, b) => b.normKey.length - a.normKey.length);
+
+function isPlaceholderInci(s){
+  const v = String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  if(!v || v.length < 2) return true;
+  if(["na", "n/a", "nd", "n/d", "none", "ninguno", "sin inci", "pendiente", "tbd", "—", "-", "."].includes(v)) return true;
+  if(/confirmar con ficha|segun ficha|ver ficha|por confirmar/.test(v)) return true;
+  return false;
+}
+
+function lookupOfficialInci(nombre){
+  const raw = String(nombre || "").trim();
+  if(!raw) return null;
+  const k = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  if(!k) return null;
+
+  // 1. Prioridad: base de datos personalizada del usuario (customInciDB)
+  if(typeof customInciDB !== "undefined" && customInciDB && customInciDB[k] && customInciDB[k].inci && !isPlaceholderInci(customInciDB[k].inci)){
+    return Object.assign({ source: "custom" }, customInciDB[k]);
+  }
+
+  // 2. Coincidencia exacta en la BD interna oficial
+  const exact = _SORTED_INCI_RULES.find(r => r.normKey === k);
+  if(exact) return Object.assign({ source: "builtin" }, exact);
+
+  // 3. Coincidencia por límite de palabra (la más larga/específica primero)
+  for(const rule of _SORTED_INCI_RULES){
+    if(rule.normKey.length < 4) continue;
+    const escaped = rule.normKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`);
+    if(re.test(k)){
+      return Object.assign({ source: "builtin" }, rule);
+    }
+  }
+  return null;
+}
+
+function rememberCustomInci(nombre, inci, fase = "", density = null){
+  const n = String(nombre || "").trim();
+  const inc = String(inci || "").trim();
+  if(!n || isPlaceholderInci(inc)) return false;
+  if(typeof customInciDB === "undefined" || !customInciDB) return false;
+  const k = priceKey(n);
+  if(!k) return false;
+  const dNum = parseFloat(density);
+  const existing = customInciDB[k];
+  const next = {
+    nombre: n,
+    inci: inc,
+    fase: fase || existing?.fase || "",
+    density: (!isNaN(dNum) && dNum > 0) ? dNum : (existing?.density || null),
+    ts: Date.now()
+  };
+  const changed = !existing || existing.inci !== next.inci || existing.density !== next.density || existing.fase !== next.fase;
+  customInciDB[k] = next;
+  if(changed && typeof persistCustomInciDB === "function") persistCustomInciDB();
+  return changed;
+}
 
 const _SORTED_DENSITY_RULES = COSMETIC_DENSITIES.flatMap(entry =>
   entry.keys.map(k => ({
@@ -1853,7 +2092,13 @@ const _SORTED_DENSITY_RULES = COSMETIC_DENSITIES.flatMap(entry =>
 const _FATTY_ALCOHOL_RE = /\b(cetilico|cetearilico|estearilico|behenilico|miristilico|laurilico|cetyl|cetearyl|stearyl|behenyl|myristyl|lauryl)\b/;
 
 function getPreloadedDensity(nombre, inci){
-  const target = (String(nombre||"") + " " + String(inci||"")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const rawName = String(nombre || "").trim();
+  if(rawName && typeof customInciDB !== "undefined" && customInciDB){
+    const ck = rawName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    const cd = parseFloat(customInciDB[ck]?.density);
+    if(!isNaN(cd) && cd > 0) return cd;
+  }
+  const target = (rawName + " " + String(inci||"")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   if(!target.trim()) return null;
   for(const rule of _SORTED_DENSITY_RULES){
     if(rule.normKey === "alcohol" && _FATTY_ALCOHOL_RE.test(target)) continue;
@@ -2061,6 +2306,11 @@ function persist(){
 function persistPriceDB(){
   safeLocalStorageSet("cosmolab_precios", JSON.stringify(priceDB));
   persistDeletedMeta();
+  if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
+}
+let customInciDB = (function(){ try{ return JSON.parse(localStorage.getItem("cosmolab_incis")) || {}; }catch{ return {}; } })();
+function persistCustomInciDB(){
+  safeLocalStorageSet("cosmolab_incis", JSON.stringify(customInciDB));
   if(window.__scheduleFirestoreSync) window.__scheduleFirestoreSync();
 }
 function persistProductionLogs(){
@@ -2535,6 +2785,14 @@ function onInsumoNombreInput(){
     const dPre = getPreloadedDensity(nombre, document.getElementById("ins-inci")?.value);
     if(dPre) densInput.value = dPre;
   }
+  const inciInput = document.getElementById("ins-inci");
+  if(inciInput && !inciInput.value.trim() && nombre){
+    const off = lookupOfficialInci(nombre);
+    if(off?.inci){
+      inciInput.value = off.inci;
+      if(densInput && !densInput.value && off.density) densInput.value = off.density;
+    }
+  }
 }
 
 function onInsumoInciBlur(){
@@ -2825,6 +3083,9 @@ async function guardarInsumoModal(){
   }
   
   rememberPrice(nombre, inci, precio, unidad, dens, proveedor, fase, sku, stock, stockMin, unidadStock, true, { replaceProveedores: true });
+  if(nombre && inci && !isPlaceholderInci(inci)){
+    rememberCustomInci(nombre, inci, fase, dens);
+  }
   
   // Propagación automática del nuevo precio hacia todas las fórmulas que usan este insumo
   const propRes = propagateIngredientPriceToFormulas(editKey || nombre, precio, unidad, dens, inci, nombre);
@@ -5811,8 +6072,9 @@ async function autoFetchInciForRow(tr, nombre){
   try{
     const text = await callGroq([{role:"user", content:`Ingrediente: ${nombre}`}], SYS.inci, 400);
     const d = JSON.parse(text.replace(/```json|```/g, "").trim());
-    if(d && d.inci){
+    if(d && d.inci && !isPlaceholderInci(d.inci)){
       __inciAutoCache[kName] = d;
+      rememberCustomInci(nombre, d.inci, d.fase || "", d.densidad_tipica_g_ml || null);
       applyInciResult(d);
     }
   }catch(_err){
@@ -5871,36 +6133,48 @@ function autofillPrice(tr, opts = {}){
       if(nameChanged) tr.dataset.lastNombre = "";
       return;
     }
+    const officialInci = lookupOfficialInci(nombre);
+    const pickBestInci = (catalogInci) => {
+      if(officialInci && officialInci.inci) return officialInci.inci;
+      if(catalogInci && !isPlaceholderInci(catalogInci)) return catalogInci;
+      return "";
+    };
     if(nameChanged){
       if(inciInput) inciInput.dataset.manual = "";
       if(found){
-        if(inciInput) inciInput.value = found.inci || "";
+        if(inciInput) inciInput.value = pickBestInci(found.inci);
         if(provInput) provInput.value = found.proveedor || (found.proveedores && [...found.proveedores][0]) || "";
-        if(faseSel) faseSel.value = found.fase || "";
+        if(faseSel) faseSel.value = found.fase || officialInci?.fase || "";
         if(precioInput) precioInput.value = (found.precio !== null && found.precio !== undefined) ? found.precio : "";
         if(unidadSel) unidadSel.value = found.unidad || found.unidadCosto || "g";
-        if(densInput) densInput.value = found.densidadMP || getPreloadedDensity(nombre, found.inci) || "";
+        if(densInput) densInput.value = found.densidadMP || getPreloadedDensity(nombre, inciInput?.value || found.inci) || officialInci?.density || "";
         tr.dataset.lastNombre = curNameKey;
       } else if(source === "name-blur"){
-        // El usuario escribió un ingrediente distinto que aún no existe en catálogo: limpiar campos heredados del ingrediente previo
-        if(inciInput && !inciInput.dataset.manual) inciInput.value = "";
+        // El usuario escribió un ingrediente distinto que aún no existe en catálogo: usar BD interna de INCI y densidad
+        if(inciInput && !inciInput.dataset.manual) inciInput.value = officialInci?.inci || "";
         if(provInput) provInput.value = "";
+        if(faseSel && !faseSel.value && officialInci?.fase) faseSel.value = officialInci.fase;
         if(precioInput) precioInput.value = "";
-        if(densInput) densInput.value = getPreloadedDensity(nombre, "") || "";
+        if(densInput) densInput.value = getPreloadedDensity(nombre, officialInci?.inci || "") || officialInci?.density || "";
         tr.dataset.lastNombre = curNameKey;
       }
-    } else if(found){
-      if(inciInput && !inciInput.value && found.inci) inciInput.value = found.inci;
-      if(provInput && !provInput.value && (found.proveedor || (found.proveedores && [...found.proveedores][0]))) {
-        provInput.value = found.proveedor || [...found.proveedores][0];
+    } else {
+      if(inciInput && !inciInput.dataset.manual && (!inciInput.value.trim() || isPlaceholderInci(inciInput.value))){
+        const best = pickBestInci(found?.inci);
+        if(best) inciInput.value = best;
       }
-      if(faseSel && !faseSel.value && found.fase) faseSel.value = found.fase;
-      if(precioInput && !precioInput.value && found.precio !== null && found.precio !== undefined){
-        precioInput.value = found.precio;
-        if(unidadSel) unidadSel.value = found.unidad || found.unidadCosto || "g";
-      }
-      if(densInput && !densInput.value && found.densidadMP){
-        densInput.value = found.densidadMP;
+      if(found){
+        if(provInput && !provInput.value && (found.proveedor || (found.proveedores && [...found.proveedores][0]))) {
+          provInput.value = found.proveedor || [...found.proveedores][0];
+        }
+        if(faseSel && !faseSel.value && (found.fase || officialInci?.fase)) faseSel.value = found.fase || officialInci.fase;
+        if(precioInput && !precioInput.value && found.precio !== null && found.precio !== undefined){
+          precioInput.value = found.precio;
+          if(unidadSel) unidadSel.value = found.unidad || found.unidadCosto || "g";
+        }
+        if(densInput && !densInput.value && (found.densidadMP || officialInci?.density)){
+          densInput.value = found.densidadMP || officialInci.density;
+        }
       }
     }
   } else if(found){
@@ -5908,7 +6182,7 @@ function autofillPrice(tr, opts = {}){
       inputs[0].value = found.nombre;
       tr.dataset.lastNombre = priceKey(found.nombre);
     }
-    if(inciInput && !inciInput.value && found.inci) inciInput.value = found.inci;
+    if(inciInput && !inciInput.value && found.inci && !isPlaceholderInci(found.inci)) inciInput.value = found.inci;
     if(provInput && !provInput.value && (found.proveedor || (found.proveedores && [...found.proveedores][0]))) {
       provInput.value = found.proveedor || [...found.proveedores][0];
     }
@@ -5920,6 +6194,11 @@ function autofillPrice(tr, opts = {}){
     if(densInput && !densInput.value && found.densidadMP){
       densInput.value = found.densidadMP;
     }
+  }
+
+  // Si el usuario corrigió/agregó un INCI manualmente, incorporarlo a la BD interna persistente
+  if(source === "inci-blur" && nombre && inciInput?.value.trim() && !isPlaceholderInci(inciInput.value)){
+    rememberCustomInci(nombre, inciInput.value.trim(), faseSel?.value || "", densInput?.value || null);
   }
 
   if(densInput && !densInput.value){
@@ -9393,6 +9672,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
       formulas: cleanForFirestore(compactFormulas),
       categories: cleanForFirestore(categories),
       priceDB: cleanForFirestore(compactPriceDB),
+      customInciDB: cleanForFirestore(typeof customInciDB !== "undefined" ? customInciDB : {}),
       productionLogs: cleanForFirestore(compactProdLogs),
       deletedMeta: cleanForFirestore(deletedMeta)
     };
@@ -9418,6 +9698,7 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
         formulas: cleanForFirestore(compactFormulas),
         categories: cleanForFirestore(categories),
         priceDB: cleanForFirestore(compactPriceDB),
+        customInciDB: cleanForFirestore(typeof customInciDB !== "undefined" ? customInciDB : {}),
         productionLogs: cleanForFirestore(compactProdLogs),
         deletedMeta: cleanForFirestore(deletedMeta)
       };
@@ -9654,6 +9935,19 @@ persist(); renderCards(); checkApiBanner(); renderKeyStatus();
         });
         priceDB = mergedPriceDB;
         repairGhostAliases(priceDB);
+
+        // Smart Merge customInciDB (INCIs personalizados aprendidos)
+        const remoteCustomInci = (data.customInciDB && typeof data.customInciDB === "object") ? data.customInciDB : {};
+        const mergedInci = Object.assign({}, remoteCustomInci);
+        Object.entries(typeof customInciDB !== "undefined" ? customInciDB : {}).forEach(([k, lv]) => {
+          if(!lv || typeof lv !== "object") return;
+          const rv = mergedInci[k];
+          if(!rv || Number(lv.ts || 0) >= Number(rv.ts || 0)){
+            mergedInci[k] = lv;
+          }
+        });
+        if(typeof customInciDB !== "undefined") customInciDB = mergedInci;
+        safeLocalStorageSet("cosmolab_incis", JSON.stringify(mergedInci));
 
         // Smart Merge productionLogs respetando tombstones
         const remoteProdLogs = Array.isArray(data.productionLogs) ? data.productionLogs : [];
