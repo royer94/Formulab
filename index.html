@@ -1163,12 +1163,12 @@ select.input{cursor:pointer;appearance:none;
       
       <div>
         <label class="fl">Nombre Comercial del Insumo *</label>
-        <input class="input" id="ins-nombre" placeholder="ej: Aceite de Argán Virgen" oninput="onInsumoNombreInput()">
+        <input class="input" id="ins-nombre" placeholder="ej: Aceite de Argán Virgen" oninput="onInsumoNombreInput()" onblur="onInsumoNombreBlur()">
       </div>
       
       <div style="margin-top:10px">
         <label class="fl">Nombre INCI Oficial</label>
-        <input class="input" id="ins-inci" placeholder="ej: Argania Spinosa Kernel Oil" onblur="onInsumoInciBlur()">
+        <input class="input" id="ins-inci" placeholder="ej: Argania Spinosa Kernel Oil" oninput="this.dataset.manual='1'" onblur="onInsumoInciBlur()">
       </div>
 
       <div class="g2" style="margin-top:10px">
@@ -2686,6 +2686,7 @@ function openModalNuevoInsumo(){
   document.getElementById("ins-edit-key").value = "";
   document.getElementById("ins-nombre").value = "";
   document.getElementById("ins-inci").value = "";
+  document.getElementById("ins-inci").dataset.manual = "";
   document.getElementById("ins-fase").value = "";
   document.getElementById("ins-densidad").value = "";
   document.getElementById("ins-precio").value = "";
@@ -2700,35 +2701,115 @@ function openModalNuevoInsumo(){
   setTimeout(() => document.getElementById("ins-nombre")?.focus(), 100);
 }
 
+function _isPackagingName(nombre){
+  const k = String(nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /\b(frasco|envase|botella|pote|gotero|valvula|tapa|etiqueta|sticker|caja|estuche|bolsa|separador|empaque|tubo)\b/.test(k);
+}
+
 function onInsumoNombreInput(){
   const nombre = document.getElementById("ins-nombre")?.value.trim() || "";
-  const fase = document.getElementById("ins-fase")?.value || "";
+  const faseSel = document.getElementById("ins-fase");
+  const fase = faseSel?.value || "";
   const densInput = document.getElementById("ins-densidad");
   const skuInput = document.getElementById("ins-sku");
-  const editKey = document.getElementById("ins-edit-key")?.value;
-  
-  if(!editKey && skuInput && (!skuInput.dataset.manual || !skuInput.value)){
-    skuInput.value = generateSKU(nombre, fase);
-  }
-  if(densInput && !densInput.value){
-    const dPre = getPreloadedDensity(nombre, document.getElementById("ins-inci")?.value);
-    if(dPre) densInput.value = dPre;
-  }
   const inciInput = document.getElementById("ins-inci");
-  if(inciInput && !inciInput.value.trim() && nombre){
-    const off = lookupOfficialInci(nombre);
+  const editKey = document.getElementById("ins-edit-key")?.value;
+  const isPkg = _isPackagingName(nombre);
+
+  if(!editKey && skuInput && (!skuInput.dataset.manual || !skuInput.value)){
+    skuInput.value = generateSKU(nombre, isPkg ? "Empaque" : fase);
+  }
+  if(!isPkg && inciInput && !inciInput.dataset.manual){
+    const off = nombre ? lookupOfficialInci(nombre) : null;
     if(off?.inci){
       inciInput.value = off.inci;
+      if(faseSel && !faseSel.value && off.fase) faseSel.value = off.fase;
       if(densInput && !densInput.value && off.density) densInput.value = off.density;
+    } else if(!nombre){
+      inciInput.value = "";
+    }
+  }
+  if(densInput && !densInput.value && !isPkg){
+    const dPre = getPreloadedDensity(nombre, inciInput?.value);
+    if(dPre) densInput.value = dPre;
+  }
+}
+
+async function onInsumoNombreBlur(){
+  const nombre = document.getElementById("ins-nombre")?.value.trim() || "";
+  if(!nombre || nombre.length < 3 || _isPackagingName(nombre)) return;
+  const inciInput = document.getElementById("ins-inci");
+  const faseSel = document.getElementById("ins-fase");
+  const densInput = document.getElementById("ins-densidad");
+  if(!inciInput || inciInput.dataset.manual) return;
+
+  // 1. Primero intentar con la base interna (COSMETIC_INCIS + customInciDB)
+  const off = lookupOfficialInci(nombre);
+  if(off?.inci){
+    inciInput.value = off.inci;
+    if(faseSel && !faseSel.value && off.fase) faseSel.value = off.fase;
+    if(densInput && !densInput.value && off.density) densInput.value = off.density;
+    return;
+  }
+
+  // 2. Si sigue vacío o es placeholder, consultar IA automáticamente y guardarlo en customInciDB
+  if(inciInput.value.trim() && !isPlaceholderInci(inciInput.value)) return;
+  const kName = priceKey(nombre);
+  if(!kName || inciInput.dataset.fetchingFor === kName) return;
+
+  const applyModalInci = (d) => {
+    const curName = document.getElementById("ins-nombre")?.value.trim() || "";
+    if(priceKey(curName) !== kName || inciInput.dataset.manual) return;
+    if(d?.inci && (!inciInput.value.trim() || isPlaceholderInci(inciInput.value))){
+      inciInput.value = d.inci;
+    }
+    if(faseSel && !faseSel.value && d?.fase){
+      const letra = String(d.fase).trim().charAt(0).toUpperCase();
+      const matchedPhase = PHASES.find(p => p && p.startsWith(letra + " "));
+      if(matchedPhase) faseSel.value = matchedPhase;
+    }
+    if(densInput && !densInput.value && d?.densidad_tipica_g_ml){
+      densInput.value = d.densidad_tipica_g_ml;
+    }
+  };
+
+  if(typeof __inciAutoCache !== "undefined" && __inciAutoCache[kName]){
+    applyModalInci(__inciAutoCache[kName]);
+    return;
+  }
+
+  inciInput.dataset.fetchingFor = kName;
+  const origPh = inciInput.placeholder || "ej: Argania Spinosa Kernel Oil";
+  inciInput.placeholder = "Buscando INCI…";
+  try{
+    const text = await callGroq([{ role: "user", content: `Ingrediente: ${nombre}` }], SYS.inci, 400);
+    const d = JSON.parse(String(text || "").replace(/```json|```/g, "").trim());
+    if(d && d.inci && !isPlaceholderInci(d.inci)){
+      if(typeof __inciAutoCache !== "undefined") __inciAutoCache[kName] = d;
+      rememberCustomInci(nombre, d.inci, d.fase || "", d.densidad_tipica_g_ml || null);
+      applyModalInci(d);
+    }
+  }catch(_err){
+    // Silencioso si no hay conexión o la IA no reconoce el nombre
+  }finally{
+    if(inciInput){
+      inciInput.placeholder = origPh;
+      if(inciInput.dataset.fetchingFor === kName) delete inciInput.dataset.fetchingFor;
     }
   }
 }
 
 function onInsumoInciBlur(){
+  const nombre = document.getElementById("ins-nombre")?.value.trim() || "";
+  const inciInput = document.getElementById("ins-inci");
+  const faseSel = document.getElementById("ins-fase");
   const densInput = document.getElementById("ins-densidad");
   if(densInput && !densInput.value){
-    const dPre = getPreloadedDensity(document.getElementById("ins-nombre")?.value, document.getElementById("ins-inci")?.value);
+    const dPre = getPreloadedDensity(nombre, inciInput?.value);
     if(dPre) densInput.value = dPre;
+  }
+  if(nombre && inciInput?.value.trim() && !isPlaceholderInci(inciInput.value) && inciInput.dataset.manual){
+    rememberCustomInci(nombre, inciInput.value.trim(), faseSel?.value || "", densInput?.value || null, { manual: true });
   }
 }
 
@@ -2740,6 +2821,7 @@ function openModalEditarInsumo(key){
   document.getElementById("ins-edit-key").value = key;
   document.getElementById("ins-nombre").value = item.nombre || "";
   document.getElementById("ins-inci").value = item.inci || "";
+  document.getElementById("ins-inci").dataset.manual = "";
   document.getElementById("ins-fase").value = item.fase || "";
   document.getElementById("ins-densidad").value = item.densidadMP || "";
   document.getElementById("ins-precio").value = (item.precio !== null && item.precio !== undefined) ? item.precio : "";
