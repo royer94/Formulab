@@ -44,7 +44,21 @@ export default async function handler(req, res) {
       signal: AbortSignal.timeout(30000)
     });
 
-    const data = await groqRes.json();
+    const rawText = await groqRes.text();
+    let data = null;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = null;
+    }
+
+    if (data === null) {
+      return res.status(groqRes.ok ? 502 : groqRes.status).json({
+        error: groqRes.ok
+          ? "Respuesta inválida (no JSON) del servicio de IA"
+          : `El servicio de IA respondió HTTP ${groqRes.status}`
+      });
+    }
 
     if (!groqRes.ok) {
       return res.status(groqRes.status).json({ error: data?.error?.message || "Error de Groq" });

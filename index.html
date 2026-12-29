@@ -1897,15 +1897,16 @@ function generateSKU(nombre, fase, unidad){
 
 // ─── CONVERSIÓN DE UNIDADES PARA INVENTARIO Y FORMULACIÓN ───
 function toGramos(cant, unidad, dens){
-  const c = parseFloat(cant) || 0;
+  const c = Math.max(0, parseFloat(cant) || 0);
   const d = (dens > 0) ? dens : 1.0;
-  switch(unidad){
+  const u = String(unidad || '').trim().toLowerCase();
+  switch(u){
     case 'kg': return c * 1000;
     case 'g':  return c;
     case 'mg': return c / 1000;
-    case 'L':  return c * 1000 * d;
-    case 'mL': return c * d;
-    case 'uL': return (c * d) / 1000;
+    case 'l':  return c * 1000 * d;
+    case 'ml': return c * d;
+    case 'ul': return (c * d) / 1000;
     case 'u':
     case 'pza':
     case 'und':
@@ -1917,15 +1918,16 @@ function toGramos(cant, unidad, dens){
 }
 
 function fromGramos(gramos, unidad, dens){
-  const g = parseFloat(gramos) || 0;
+  const g = Math.max(0, parseFloat(gramos) || 0);
   const d = (dens > 0) ? dens : 1.0;
-  switch(unidad){
+  const u = String(unidad || '').trim().toLowerCase();
+  switch(u){
     case 'kg': return g / 1000;
     case 'g':  return g;
     case 'mg': return g * 1000;
-    case 'L':  return (g / d) / 1000;
-    case 'mL': return g / d;
-    case 'uL': return (g / d) * 1000;
+    case 'l':  return (g / d) / 1000;
+    case 'ml': return g / d;
+    case 'ul': return (g / d) * 1000;
     case 'u':
     case 'pza':
     case 'und':
@@ -2072,6 +2074,7 @@ function priceKey(s){
   return String(s||"")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
 }
@@ -5096,24 +5099,28 @@ function rebuildPriceDB(){
 }
 function uid(){ return Math.random().toString(36).slice(2,9); }
 function fmt(ts){ return new Date(ts).toLocaleDateString("es-ES",{day:"2-digit",month:"short",year:"numeric"}); }
-function esc(s){ return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function esc(s){ return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
 function fmtMoney(n){ if(isNaN(n)||n===null) return "—"; const decimals=Math.abs(n)<10?2:Math.abs(n)<100?1:0; return n.toLocaleString("es-CO",{minimumFractionDigits:decimals,maximumFractionDigits:decimals}); }
 
 // Convert any cost unit to cost-per-gram for calculations
-// units: g=cost per g, mg=cost per mg, mL=cost per mL, uL=cost per uL
+// units: kg, g, mg, L/l, mL/ml, uL/ul, u/pza/und
 function costoAGramo(precio, unidad, densidadMP){
-  if(!precio) return 0;
+  const p = Math.max(0, parseFloat(precio) || 0);
+  if(!p) return 0;
   const d = (densidadMP > 0) ? densidadMP : 1.0;
-  switch(unidad){
-    case 'g':  return precio;
-    case 'mg': return precio * 1000;
-    case 'mL': return precio / d;
-    case 'uL': return (precio * 1000) / d;
+  const u = String(unidad || '').trim().toLowerCase();
+  switch(u){
+    case 'kg': return p / 1000;
+    case 'g':  return p;
+    case 'mg': return p * 1000;
+    case 'l':  return p / (1000 * d);
+    case 'ml': return p / d;
+    case 'ul': return (p * 1000) / d;
     case 'u':
     case 'pza':
     case 'und':
-      return precio;
-    default:   return precio;
+      return p;
+    default:   return p;
   }
 }
 
@@ -7551,13 +7558,13 @@ function normalizeFormulaForImport(raw){
     ...(i.subFormulaPct !== undefined ? { subFormulaPct: i.subFormulaPct } : {})
   });
 
-  const ingredientes = Array.isArray(rawIngs) ? rawIngs.map(mapIng) : [];
+  const ingredientes = Array.isArray(rawIngs) ? rawIngs.filter(i => i && typeof i === "object").map(mapIng) : [];
   const subFormulas = Array.isArray(f.subFormulas)
-    ? f.subFormulas.map(sub => ({
+    ? f.subFormulas.filter(sub => sub && typeof sub === "object").map(sub => ({
         id: sub.id || ("sub_" + uid()),
         nombre: sub.nombre || "Componente",
         pesoG: parseFloat(sub.pesoG) || 100,
-        ingredientes: Array.isArray(sub.ingredientes) ? sub.ingredientes.map(mapIng) : []
+        ingredientes: Array.isArray(sub.ingredientes) ? sub.ingredientes.filter(i => i && typeof i === "object").map(mapIng) : []
       }))
     : [];
 
