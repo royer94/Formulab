@@ -6827,14 +6827,41 @@ async function saveFormula(){
   }
 
   persist();
-  editingId = null;
-  showView("home");
+  editingId = f.id;
+  const editorTitleEl = document.getElementById("editor-title");
+  if(editorTitleEl) editorTitleEl.textContent = "Editar fórmula";
+  const verNoteEl = document.getElementById("f-version-note");
+  if(verNoteEl) verNoteEl.value = "";
+  const ind = document.getElementById("autosave-indicator");
+  const hora = new Date().toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"});
+  if(ind){
+    ind.style.color = "var(--ok)";
+    ind.textContent = `✓ Fórmula guardada con éxito · ${hora}`;
+  }
+  const showSaveToast = (msg, isWarn = false) => {
+    const prev = document.getElementById("formula-save-toast");
+    if(prev) prev.remove();
+    const toast = document.createElement("div");
+    toast.id = "formula-save-toast";
+    toast.style.cssText = `position:fixed;bottom:22px;right:22px;z-index:9999;padding:12px 18px;border-radius:10px;font-size:13.5px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:90vw;background:${isWarn ? "#5c3b00" : "#1f3d23"};color:#f5f2ed;border:1px solid ${isWarn ? "var(--warn)" : "var(--ok)"};`;
+    toast.textContent = msg;
+    document.body.appendChild(toast);
+    setTimeout(() => { if(toast.isConnected) toast.remove(); }, 3500);
+  };
+  let synced = null;
   if(window.__forceFirestoreSyncNow){
-    const synced = await window.__forceFirestoreSyncNow();
+    synced = await window.__forceFirestoreSyncNow();
     if(synced === false && window.__lastFirestoreSyncError){
+      if(ind){
+        ind.style.color = "var(--warn)";
+        ind.textContent = "⚠ Guardada localmente; error al sincronizar nube";
+      }
+      showSaveToast(`⚠ "${f.nombre}" guardada localmente, pero falló la nube.`, true);
       alert("⚠ La fórmula se guardó localmente en este navegador, pero no se pudo sincronizar con la nube.\n\nDetalle: " + window.__lastFirestoreSyncError);
+      return;
     }
   }
+  showSaveToast(`✓ Fórmula "${f.nombre}" guardada con éxito`);
 }
 
 // ═══════════════════════════════════════════════
