@@ -4949,8 +4949,31 @@ function switchReconcileTab(tab){
   }
 }
 
+function _cleanProveedorAutocompleteList(rawItems){
+  const byKey = new Map();
+  normalizeProveedoresList(rawItems).forEach(clean => {
+    const k = clean.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if(!k || k.length < 2) return; // descartar fragmentos de 1 letra como "A"
+    // Descartar fragmentos muy cortos sin dígitos (ej. "Dr", "La"), conservando tiendas reales como "D1"
+    if(k.length <= 2 && !/\d/.test(k)) return;
+    if(!byKey.has(k)){
+      byKey.set(k, clean);
+    }
+  });
+  const entries = [...byKey.entries()];
+  // Descartar prefijos truncados (ej. "Bio" cuando existe "Biotanicum")
+  const filtered = entries.filter(([k]) => {
+    if(k.length <= 5 && !/\s/.test(k) && !/\d/.test(k)){
+      const isTruncatedPrefix = entries.some(([otherK]) => otherK !== k && otherK.startsWith(k) && otherK.length >= k.length + 2);
+      if(isTruncatedPrefix) return false;
+    }
+    return true;
+  }).map(([, v]) => v);
+  return filtered.sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+}
+
 function refreshAutocompleteLists(){
-  const nombres = new Set(), proveedores = new Set(), empaques = new Set();
+  const nombres = new Set(), rawProveedores = [], empaques = new Set();
   Object.values(priceDB).forEach(p=>{
     if(!p || typeof p !== "object" || p._isAlias) return;
     if(p.nombre && p.nombre.trim()){
@@ -4965,19 +4988,20 @@ function refreshAutocompleteLists(){
         empaques.add(nom);
       }
     }
-    if(p.proveedor && p.proveedor.trim()) proveedores.add(p.proveedor.trim());
-    if(Array.isArray(p.proveedores)) p.proveedores.forEach(pr => { if(pr && pr.trim()) proveedores.add(pr.trim()); });
+    if(p.proveedor) rawProveedores.push(p.proveedor);
+    if(Array.isArray(p.proveedores)) rawProveedores.push(...p.proveedores);
   });
   formulas.forEach(f=>{
     (f.ingredientes||[]).forEach(i=>{
-      if(i.proveedor && i.proveedor.trim()) proveedores.add(i.proveedor.trim());
+      if(i.proveedor) rawProveedores.push(i.proveedor);
     });
   });
+  const proveedores = _cleanProveedorAutocompleteList(rawProveedores);
   const dlN = document.getElementById("dl-ing-nombres");
   const dlP = document.getElementById("dl-proveedores");
   const dlE = document.getElementById("dl-empaques");
   if(dlN) dlN.innerHTML = [...nombres].sort((a,b)=>a.localeCompare(b)).map(n=>`<option value="${esc(n)}">`).join("");
-  if(dlP) dlP.innerHTML = [...proveedores].sort((a,b)=>a.localeCompare(b)).map(p=>`<option value="${esc(p)}">`).join("");
+  if(dlP) dlP.innerHTML = proveedores.map(p=>`<option value="${esc(p)}">`).join("");
   if(dlE){
     const listEmp = empaques.size > 0 ? [...empaques] : [...nombres];
     dlE.innerHTML = listEmp.sort((a,b)=>a.localeCompare(b)).map(n=>`<option value="${esc(n)}">`).join("");
