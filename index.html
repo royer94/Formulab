@@ -138,7 +138,13 @@ select.input{cursor:pointer;appearance:none;
 .card-footer{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}
 .pct-ok{color:var(--ok)}.pct-warn{color:var(--warn)}.pct-over{color:var(--danger)}
 .card-cost{font-family:var(--fm);font-size:12px;color:var(--accent)}
-.card-actions{display:flex;gap:5px;flex-wrap:wrap}
+.card-actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.card-export-dd{position:relative;display:inline-block}
+.card-export-dd>summary{list-style:none;cursor:pointer}
+.card-export-dd>summary::-webkit-details-marker{display:none}
+.card-export-menu{position:absolute;bottom:calc(100% + 4px);right:0;z-index:50;min-width:170px;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 22px rgba(0,0,0,.28);padding:4px;display:flex;flex-direction:column;gap:2px}
+.card-export-menu button{width:100%;text-align:left;background:none;border:none;color:var(--text);padding:7px 10px;border-radius:6px;font-size:12px;cursor:pointer;font-family:var(--fb)}
+.card-export-menu button:hover{background:var(--surface2)}
 .cat-pill{display:inline-block;padding:2px 8px;border-radius:12px;font-size:10px;border:1px solid;background:transparent}
 
 /* EMPTY */
@@ -1719,7 +1725,10 @@ select.input{cursor:pointer;appearance:none;
   <div class="modal-box">
     <div class="modal-header">
       <span class="modal-title" id="experto-title">Experto</span>
-      <button class="modal-close" onclick="closeModal('modal-experto')">✕</button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button class="btn btn-sm" onclick="if(activeFormula) openSim(activeFormula.id)" title="Generar informe rápido de estabilidad y compatibilidad">🔬 Simular</button>
+        <button class="modal-close" onclick="closeModal('modal-experto')">✕</button>
+      </div>
     </div>
     <div class="modal-body" style="padding-bottom:14px">
       <div class="chat-wrap">
@@ -5598,14 +5607,18 @@ function renderCards(){
         <span class="${pctCls}">${total.toFixed(2)}%</span>
       </div>
       <div class="card-actions">
-        <button class="btn btn-sm btn-primary" onclick="downloadFormulaCSV('${f.id}')" title="Descargar fórmula (% con Nombre Comercial e INCI)">📥 Descargar</button>
-        <button class="btn btn-sm" onclick="exportFormulaJSON('${f.id}')" title="Descargar fórmula completa en formato JSON">{ } JSON</button>
-        <button class="btn btn-sm" onclick="openLote('${f.id}')">📦 Lote</button>
-        <button class="btn btn-sm" onclick="openSim('${f.id}')">🔬 Simular</button>
-        <button class="btn btn-sm btn-expert" onclick="openExperto('${f.id}')">✦ Experto</button>
-        <button class="btn btn-sm btn-erp" onclick="exportFormulaBOM('${f.id}')" title="Exportar Estructura / BOM para ERP">🏭 BOM ERP</button>
+        <button class="btn btn-sm btn-primary" onclick="openLote('${f.id}')">📦 Lote</button>
         ${f.procedimiento?.length?`<button class="btn btn-sm btn-proc" onclick="openProcModal('${f.id}')">📋 Procedimiento</button>`:`<button class="btn btn-sm btn-proc" style="opacity:.5" onclick="openProcModal('${f.id}')">📋 Procedimiento</button>`}
         <button class="btn btn-sm" onclick="duplicateFormula('${f.id}')" title="Duplicar fórmula">⧉ Duplicar</button>
+        <button class="btn btn-sm btn-expert" onclick="openExperto('${f.id}')">✦ Experto</button>
+        <details class="card-export-dd">
+          <summary class="btn btn-sm">📥 Exportar ▾</summary>
+          <div class="card-export-menu">
+            <button type="button" onclick="downloadFormulaCSV('${f.id}');this.closest('details').open=false">📊 CSV (Fórmula %)</button>
+            <button type="button" onclick="exportFormulaJSON('${f.id}');this.closest('details').open=false">{ } JSON (Respaldo)</button>
+            <button type="button" onclick="exportFormulaBOM('${f.id}');this.closest('details').open=false">🏭 BOM ERP (JSON)</button>
+          </div>
+        </details>
       </div>
     </div>`;
   }).join("");
